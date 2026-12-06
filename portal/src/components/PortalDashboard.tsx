@@ -204,7 +204,7 @@ export function PortalDashboard({ account }: { account: Account }) {
         ))}
       </section>
 
-      <section className="rounded-2xl border border-line bg-white p-4 shadow-[0_12px_40px_-32px_rgba(10,10,10,0.35)] sm:p-5">
+      <section className="rounded-2xl border border-line bg-white/90 p-4 shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-sm sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <h2 className="font-display text-lg font-semibold tracking-tight sm:text-xl">
             Your channels
@@ -213,7 +213,7 @@ export function PortalDashboard({ account }: { account: Account }) {
             <button
               type="button"
               onClick={refresh}
-              className="rounded-full border border-line px-3 py-2 text-[12px] font-semibold text-ink-soft"
+              className="rounded-full border border-line px-3 py-2 text-[12px] font-semibold text-ink-soft transition hover:border-ink/25 hover:text-ink"
             >
               Refresh
             </button>
@@ -222,7 +222,7 @@ export function PortalDashboard({ account }: { account: Account }) {
                 href={addChannelBotUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-3.5 py-2.5 text-[13px] font-semibold text-white touch-manipulation sm:px-4 sm:text-sm"
+                className="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-3.5 py-2.5 text-[13px] font-semibold text-white shadow-[0_12px_28px_-14px_rgba(13,122,95,0.7)] transition hover:brightness-110 touch-manipulation sm:px-4 sm:text-sm"
               >
                 Add channel
               </a>
@@ -235,8 +235,8 @@ export function PortalDashboard({ account }: { account: Account }) {
         </div>
 
         {account.active && slotsLeft > 0 ? (
-          <div className="mt-4 rounded-xl border border-line bg-bg/80 px-3.5 py-3 sm:px-4">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-faint">
+          <div className="mt-4 rounded-xl border border-accent/15 bg-accent-soft/40 px-3.5 py-3 sm:px-4">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-accent">
               Before you add the bot
             </p>
             <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[12px] leading-snug text-ink-soft sm:text-[13px]">

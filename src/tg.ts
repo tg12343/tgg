@@ -411,6 +411,8 @@ export function normalizeUpdate(update: any) {
     is_video_note: Boolean(msg.video_note),
     is_sticker: Boolean(msg.sticker),
     is_animation: Boolean(msg.animation),
+    /** Inline / reply keyboards — copyMessage does not keep these unless re-attached. */
+    reply_markup: msg.reply_markup || null,
     media_group_id: msg.media_group_id ? String(msg.media_group_id) : null,
     date: msg.date,
   };

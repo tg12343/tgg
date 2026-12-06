@@ -14,15 +14,20 @@ export function AppShell({
   subtitle?: string;
 }) {
   return (
-    <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-line bg-white/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-5 sm:py-3.5">
+    <div className="relative min-h-screen overflow-x-hidden">
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-[42vh] bg-[radial-gradient(ellipse_70%_60%_at_50%_-10%,rgba(13,122,95,0.12),transparent_70%)]"
+        aria-hidden
+      />
+      <header className="sticky top-0 z-20 border-b border-white/60 bg-white/70 backdrop-blur-xl">
+        <div className="relative mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-5 sm:py-3.5">
           <Link href="/" className="min-w-0">
             <p className="font-display truncate text-base font-semibold tracking-tight text-ink sm:text-lg">
-              {BRAND.name}
+              <span className="text-ink">TG</span>{" "}
+              <span className="text-accent">Protection</span>
             </p>
             <p className="text-[9px] uppercase tracking-[0.16em] text-ink-faint sm:text-[10px]">
-              Admin
+              Ops
             </p>
           </Link>
           <nav className="flex shrink-0 flex-wrap items-center justify-end gap-0.5 sm:gap-1" aria-label="Apps">
@@ -44,7 +49,7 @@ export function AppShell({
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-5 sm:py-8">
+      <main className="relative mx-auto max-w-5xl px-4 py-6 sm:px-5 sm:py-8">
         <div className="mb-5 sm:mb-8">
           <h1 className="font-display text-2xl font-semibold tracking-tight text-ink sm:text-[1.75rem]">
             {title}

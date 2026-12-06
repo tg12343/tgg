@@ -40,19 +40,22 @@ export function UserDetailClient({ data }: { data: Props["data"] }) {
   async function approve() {
     setBusy("approve");
     setError(null);
+    // Navigate away immediately — API finishes DM in background
+    const req = fetch(`/api/users/${u.telegram_id}/mark-paid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    router.push("/");
+    router.refresh();
     try {
-      const res = await fetch(`/api/users/${u.telegram_id}/mark-paid`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
+      const res = await req;
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Approve failed");
-      router.refresh();
     } catch (e: any) {
       setError(e?.message || "Failed");
+      setBusy(null);
     }
-    setBusy(null);
   }
 
   async function setBlocked(next: boolean) {

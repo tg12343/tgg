@@ -247,8 +247,9 @@ function stopTipSweepLoop() {
 }
 
 /**
- * Exact clone: copyMessage (styles / stickers / GIFs / media intact) + protect_content,
- * then delete the original admin draft.
+ * Exact clone: copyMessage keeps text entities, stickers, GIFs, media.
+ * Inline buttons are NOT copied by Telegram — re-attach reply_markup when present.
+ * Then delete the original admin draft.
  */
 async function publishClean(token: string, item: any) {
   const chatId = Number(item.chat_id);
@@ -256,12 +257,26 @@ async function publishClean(token: string, item: any) {
   pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
 
   try {
-    await tg.copyMessage(token, chatId, chatId, messageId, {
+    const opts: { protect_content: boolean; reply_markup?: unknown } = {
       protect_content: true,
-    });
+    };
+    if (item.reply_markup) opts.reply_markup = item.reply_markup;
+    await tg.copyMessage(token, chatId, chatId, messageId, opts);
   } catch (err: any) {
-    pollStatus.last_error = `copy failed: ${err?.message || err}`;
-    throw err;
+    // If keyboard re-attach fails (e.g. invalid markup), still clone content
+    if (item.reply_markup) {
+      try {
+        await tg.copyMessage(token, chatId, chatId, messageId, {
+          protect_content: true,
+        });
+      } catch (err2: any) {
+        pollStatus.last_error = `copy failed: ${err2?.message || err2}`;
+        throw err2;
+      }
+    } else {
+      pollStatus.last_error = `copy failed: ${err?.message || err}`;
+      throw err;
+    }
   }
 
   try {

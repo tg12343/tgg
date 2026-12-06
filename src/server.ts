@@ -613,15 +613,15 @@ export function createApp() {
       }
       invalidateVerifiedCache();
       void session.refresh(telegramId).catch(() => undefined);
-      try {
-        await botFlow.notifyPaymentApproved(botToken(), telegramId, getBotUsername(), creds);
-      } catch (notifyErr: any) {
-        console.warn("notifyPaymentApproved failed", notifyErr?.message || notifyErr);
-      }
+      void botFlow
+        .notifyPaymentApproved(botToken(), telegramId, getBotUsername(), creds || undefined)
+        .catch((notifyErr: any) =>
+          console.warn("notifyPaymentApproved failed", notifyErr?.message || notifyErr)
+        );
       res.json({
         ok: true,
         subscription: sub,
-        user: await db.getUser(telegramId),
+        user: { telegram_id: telegramId, plan_status: "active" },
         portal: creds
           ? {
               username: creds.username,
@@ -668,19 +668,20 @@ export function createApp() {
       const reason = String(req.body?.reason || "Payment not received").trim();
       const updated = await db.markWebOrderDeclined(publicId, reason);
 
-      // Best-effort Telegram notice (same resolve path as approve)
-      try {
-        const resolved = await resolveTelegramChat(botToken(), order.telegram_id);
-        await botFlow.notifyPaymentDeclined(
-          botToken(),
-          resolved.id,
-          order.full_name || resolved.username
-        );
-      } catch (notifyErr: any) {
-        console.warn("notifyPaymentDeclined failed", notifyErr?.message || notifyErr);
-      }
-
-      res.json({ ok: true, order: updated || (await db.getWebOrder(publicId)) });
+      // Respond first — Telegram DM in background
+      res.json({ ok: true, order: updated || { public_id: publicId, status: "cancelled" } });
+      void (async () => {
+        try {
+          const resolved = await resolveTelegramChat(botToken(), order.telegram_id);
+          await botFlow.notifyPaymentDeclined(
+            botToken(),
+            resolved.id,
+            order.full_name || resolved.username
+          );
+        } catch (notifyErr: any) {
+          console.warn("notifyPaymentDeclined failed", notifyErr?.message || notifyErr);
+        }
+      })();
     } catch (err) {
       next(err);
     }
@@ -732,18 +733,17 @@ export function createApp() {
         console.warn("issueCustomerCredentials failed", credErr?.message || credErr);
       }
       invalidateVerifiedCache();
-      // Fire DM without blocking the admin response on session rebuild
+      // Respond immediately — DM + session refresh in background (keeps Approve snappy)
       void session.refresh(telegramId).catch(() => undefined);
-      try {
-        await botFlow.notifyPaymentApproved(botToken(), telegramId, getBotUsername(), creds);
-      } catch (notifyErr: any) {
-        console.warn("notifyPaymentApproved failed", notifyErr?.message || notifyErr);
-      }
+      void botFlow
+        .notifyPaymentApproved(botToken(), telegramId, getBotUsername(), creds || undefined)
+        .catch((notifyErr: any) =>
+          console.warn("notifyPaymentApproved failed", notifyErr?.message || notifyErr)
+        );
       res.json({
         ok: true,
-        order: await db.getWebOrder(publicId),
+        order: { public_id: publicId, status: "paid" },
         subscription: sub,
-        user: await db.getUser(telegramId),
         portal: creds
           ? {
               username: creds.username,

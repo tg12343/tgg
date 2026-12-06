@@ -408,7 +408,8 @@ async function showCheckoutConnected(
     "",
     `We’ll message you here after payment is verified — with your login details.`,
   ].join("\n");
-  await present(token, telegramId, text, guestKb());
+  // Text only — no Open website button on checkout connect
+  await present(token, telegramId, text);
 }
 
 export async function handlePrivateMessage(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatShortDate } from "@/lib/plan";
 import { CUSTOM_PLAN, PLANS } from "@/lib/brand";
@@ -114,10 +114,11 @@ export function AdminConsole({ overview }: { overview: Overview }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tipHours, setTipHours] = useState(
-    String(overview.settings?.tip_ttl_hours ?? 4)
-  );
-  const orders = overview.pending_orders || [];
+  const [orders, setOrders] = useState<Order[]>(overview.pending_orders || []);
+
+  useEffect(() => {
+    setOrders(overview.pending_orders || []);
+  }, [overview.pending_orders]);
   const users = overview.users || [];
   const audienceByChat = useMemo(() => {
     const map = new Map<number, AudienceChannel>();
@@ -195,51 +196,32 @@ export function AdminConsole({ overview }: { overview: Overview }) {
       .slice(0, 120);
   }, [rows, q]);
 
-  async function run(key: string, fn: () => Promise<void>) {
+  /** Optimistic: drop row instantly, then confirm with API (Approve feels instant). */
+  async function actOnOrder(publicId: string, action: "approve" | "decline") {
+    const key = action === "approve" ? publicId : `d:${publicId}`;
+    const snapshot = orders;
     setBusy(key);
     setError(null);
+    setOrders((prev) => prev.filter((o) => o.public_id !== publicId));
     try {
-      await fn();
+      const res = await fetch(`/api/orders/${encodeURIComponent(publicId)}/${action}`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `${action} failed`);
       setBusy(null);
       router.refresh();
     } catch (e: any) {
+      setOrders(snapshot);
       setError(e?.message || "Action failed");
       setBusy(null);
     }
-  }
-
-  async function approveOrder(publicId: string) {
-    const res = await fetch(`/api/orders/${encodeURIComponent(publicId)}/approve`, {
-      method: "POST",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Approve failed");
-  }
-
-  async function declineOrder(publicId: string) {
-    const res = await fetch(`/api/orders/${encodeURIComponent(publicId)}/decline`, {
-      method: "POST",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Decline failed");
   }
 
   async function logout() {
     await fetch("/api/logout", { method: "POST" });
     router.replace("/login");
     router.refresh();
-  }
-
-  async function saveTipTtl() {
-    const hours = Math.min(168, Math.max(1, Math.floor(Number(tipHours) || 4)));
-    const res = await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tip_ttl_hours: hours }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Save failed");
-    setTipHours(String(data.settings?.tip_ttl_hours ?? hours));
   }
 
   const stats = overview.stats || {};
@@ -290,7 +272,10 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           { label: "Total channels", value: totalChannels },
           { label: "People in DB", value: totalPeople, hint: peopleEver !== totalPeople ? `${peopleEver} ever seen` : null },
         ].map((s) => (
-          <div key={s.label} className="rounded-2xl border border-line bg-white px-4 py-3.5">
+          <div
+            key={s.label}
+            className="rounded-2xl border border-line bg-white/90 px-4 py-3.5 shadow-[0_12px_40px_-28px_rgba(10,10,10,0.35)] backdrop-blur-sm"
+          >
             <p className="text-[11px] text-ink-faint">{s.label}</p>
             <p
               className={`font-display mt-1 text-2xl font-semibold tracking-tight ${
@@ -306,35 +291,7 @@ export function AdminConsole({ overview }: { overview: Overview }) {
         ))}
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white px-4 py-3.5 sm:px-5">
-        <div>
-          <p className="font-medium text-ink">Tip auto-delete</p>
-          <p className="text-[13px] text-ink-faint">
-            Remove channel teaser + stored tip after this many hours. Swept every 30 min.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min={1}
-            max={168}
-            value={tipHours}
-            onChange={(e) => setTipHours(e.target.value)}
-            className="w-20 rounded-full border border-line bg-bg px-3 py-1.5 text-sm tabular-nums outline-none ring-accent focus:ring-2"
-          />
-          <span className="text-sm text-ink-faint">hours</span>
-          <button
-            type="button"
-            disabled={busy === "ttl"}
-            onClick={() => run("ttl", saveTipTtl)}
-            className="rounded-full bg-ink px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
-          >
-            {busy === "ttl" ? "…" : "Save"}
-          </button>
-        </div>
-      </section>
-
-      <section className="overflow-hidden rounded-2xl border border-line bg-white">
+      <section className="overflow-hidden rounded-2xl border border-line bg-white/90 shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-sm">
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
           <h2 className="font-display text-base font-semibold tracking-tight sm:text-lg">
             Payments
@@ -366,18 +323,18 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                   <button
                     type="button"
                     disabled={busy === `d:${o.public_id}` || busy === o.public_id}
-                    onClick={() => run(`d:${o.public_id}`, () => declineOrder(o.public_id))}
-                    className="rounded-full border border-line px-3.5 py-1.5 text-sm text-ink-soft disabled:opacity-60"
+                    onClick={() => actOnOrder(o.public_id, "decline")}
+                    className="rounded-full border border-line px-3.5 py-1.5 text-sm text-ink-soft transition hover:border-ink/25 disabled:opacity-60"
                   >
                     Decline
                   </button>
                   <button
                     type="button"
                     disabled={busy === o.public_id || busy === `d:${o.public_id}`}
-                    onClick={() => run(o.public_id, () => approveOrder(o.public_id))}
-                    className="rounded-full bg-accent px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
+                    onClick={() => actOnOrder(o.public_id, "approve")}
+                    className="rounded-full bg-accent px-3.5 py-1.5 text-sm font-semibold text-white shadow-[0_12px_28px_-14px_rgba(13,122,95,0.7)] transition hover:brightness-110 disabled:opacity-60"
                   >
-                    {busy === o.public_id ? "…" : "Approve"}
+                    Approve
                   </button>
                 </div>
               </li>
@@ -387,7 +344,7 @@ export function AdminConsole({ overview }: { overview: Overview }) {
       </section>
 
       {/* One merged table: customer + channel coverage */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-white">
+      <section className="overflow-hidden rounded-2xl border border-line bg-white/90 shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
           <div>
             <h2 className="font-display text-base font-semibold tracking-tight sm:text-lg">

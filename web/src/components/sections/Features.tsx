@@ -10,11 +10,13 @@ import {
   IconShield,
 } from "@/components/FeatureIcons";
 import { ParticleField } from "@/components/ParticleField";
+import { Reveal } from "@/components/Reveal";
 import { ScoreStrip } from "@/components/TelegramMock";
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
 const glass =
-  "relative overflow-hidden rounded-[1.35rem] border border-white/12 bg-white/[0.06] p-5 backdrop-blur-sm transition hover:border-white/20 hover:bg-white/[0.09] md:p-6";
+  "relative overflow-hidden rounded-[1.35rem] border border-white/12 bg-white/[0.06] p-5 backdrop-blur-md transition hover:border-white/22 hover:bg-white/[0.1] md:p-6";
 
 export function Features() {
   return (
@@ -47,17 +49,21 @@ export function Features() {
       </div>
 
       <div className="relative mx-auto max-w-6xl">
-        <div className="max-w-2xl">
+        <Reveal className="max-w-2xl">
           <h2 className="font-display text-[1.85rem] font-bold tracking-tight md:text-5xl">
             Protection that keeps you online
           </h2>
           <p className="mt-3 text-base text-white/60 md:mt-4 md:text-lg">
             Post like normal. We secure it. Your channel stays protected — method stays private.
           </p>
-        </div>
+        </Reveal>
 
         <div className="mt-8 grid gap-3 md:mt-12 md:grid-cols-6 md:gap-4">
-          <article className={`${glass} md:col-span-4`}>
+          <motion.article
+            whileHover={{ y: -4, scale: 1.01 }}
+            transition={{ type: "spring", stiffness: 320, damping: 24 }}
+            className={`${glass} md:col-span-4`}
+          >
             <Mark>
               <IconRadar className="h-5 w-5" />
             </Mark>
@@ -76,30 +82,38 @@ export function Features() {
                 </span>
               ))}
             </div>
-          </article>
+          </motion.article>
 
-          <article className={`${glass} md:col-span-2`}>
-            <Mark>
-              <IconShield className="h-5 w-5" />
-            </Mark>
-            <h3 className="font-display mt-4 text-lg font-bold md:mt-5">Secure conversion</h3>
-            <p className="mt-2 text-[13px] leading-relaxed text-white/60 md:text-[14px]">
-              Your normal draft goes in. A secured, protected version goes live — without changing
-              how you post.
-            </p>
-          </article>
+          {(
+            [
+              {
+                span: "md:col-span-2",
+                icon: <IconShield className="h-5 w-5" />,
+                title: "Secure conversion",
+                body: "Your normal draft goes in. A secured, protected version goes live — without changing how you post.",
+              },
+              {
+                span: "md:col-span-2",
+                icon: <IconLayers className="h-5 w-5" />,
+                title: "Private message layer",
+                body: "Extra privacy around sensitive updates so the channel stays safer day to day.",
+              },
+            ] as const
+          ).map((item) => (
+            <motion.article
+              key={item.title}
+              whileHover={{ y: -4 }}
+              className={`${glass} ${item.span}`}
+            >
+              <Mark>{item.icon}</Mark>
+              <h3 className="font-display mt-4 text-lg font-bold md:mt-5">{item.title}</h3>
+              <p className="mt-2 text-[13px] leading-relaxed text-white/60 md:text-[14px]">
+                {item.body}
+              </p>
+            </motion.article>
+          ))}
 
-          <article className={`${glass} md:col-span-2`}>
-            <Mark>
-              <IconLayers className="h-5 w-5" />
-            </Mark>
-            <h3 className="font-display mt-4 text-lg font-bold md:mt-5">Private message layer</h3>
-            <p className="mt-2 text-[13px] leading-relaxed text-white/60 md:text-[14px]">
-              Extra privacy around sensitive updates so the channel stays safer day to day.
-            </p>
-          </article>
-
-          <article className={`${glass} border-dashed border-white/15 md:col-span-2`}>
+          <motion.article whileHover={{ y: -4 }} className={`${glass} border-dashed border-white/15 md:col-span-2`}>
             <Mark muted>
               <IconClock className="h-5 w-5" />
             </Mark>
@@ -112,15 +126,15 @@ export function Features() {
             <p className="mt-3 text-[10px] font-semibold tracking-[0.14em] text-white/35 uppercase">
               Coming soon
             </p>
-          </article>
+          </motion.article>
 
-          <article className={`${glass} md:col-span-2`}>
+          <motion.article whileHover={{ y: -4 }} className={`${glass} md:col-span-2`}>
             <div className="flex items-center justify-between">
               <Mark>
                 <IconPulse className="h-5 w-5" />
               </Mark>
               <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#8fd4bd]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#8fd4bd]" />
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8fd4bd]" />
                 24×7
               </span>
             </div>
@@ -128,9 +142,12 @@ export function Features() {
             <p className="mt-2 text-[13px] leading-relaxed text-white/60 md:text-[14px]">
               Connect once. Protection stays active while you post like normal.
             </p>
-          </article>
+          </motion.article>
 
-          <article className={`${glass} border-white/18 bg-white/[0.08] md:col-span-3`}>
+          <motion.article
+            whileHover={{ y: -4 }}
+            className={`${glass} border-white/18 bg-white/[0.08] md:col-span-3`}
+          >
             <Mark>
               <IconLock className="h-5 w-5" />
             </Mark>
@@ -141,9 +158,12 @@ export function Features() {
             <div className="mt-5 max-w-xs opacity-95">
               <ScoreStrip secured />
             </div>
-          </article>
+          </motion.article>
 
-          <article className={`${glass} flex flex-col justify-between md:col-span-3`}>
+          <motion.article
+            whileHover={{ y: -4 }}
+            className={`${glass} flex flex-col justify-between md:col-span-3`}
+          >
             <div>
               <Mark>
                 <IconFeed className="h-5 w-5" />
@@ -157,7 +177,7 @@ export function Features() {
             <p className="mt-5 text-[11px] font-semibold tracking-[0.14em] text-[#8fd4bd] uppercase md:mt-6">
               Sports · news · analysis
             </p>
-          </article>
+          </motion.article>
         </div>
       </div>
     </section>

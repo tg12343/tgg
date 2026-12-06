@@ -1,5 +1,6 @@
 "use client";
 
+import { Reveal } from "@/components/Reveal";
 import { BRAND, CUSTOM_PLAN, INCLUDED, PLANS } from "@/lib/brand";
 import { Check } from "lucide-react";
 import { motion } from "motion/react";
@@ -10,28 +11,37 @@ export function Pricing() {
   return (
     <section
       id="pricing"
-      className="relative scroll-mt-24 border-t border-line bg-bg-elevated/80 px-5 py-16 md:px-8 md:py-24"
+      className="relative scroll-mt-24 overflow-hidden border-t border-line bg-bg-elevated/80 px-5 py-16 md:px-8 md:py-24"
     >
-      <div className="mx-auto max-w-6xl">
-        <div className="mx-auto max-w-2xl text-center">
+      <div className="atmosphere pointer-events-none opacity-60" aria-hidden>
+        <div className="orb orb-b" style={{ opacity: 0.45 }} />
+        <div className="section-mesh opacity-50" />
+      </div>
+      <div className="relative mx-auto max-w-6xl">
+        <Reveal className="mx-auto max-w-2xl text-center">
           <h2 className="font-display text-[1.85rem] font-bold tracking-tight text-ink md:text-5xl">
             Simple pricing
           </h2>
           <p className="mt-3 text-base text-ink-soft md:mt-4 md:text-lg">
             30 days of added protection. Renew anytime. More channels, same secure workflow.
           </p>
-        </div>
+        </Reveal>
 
         <div className="mt-10 grid gap-4 sm:grid-cols-2 md:mt-14 md:gap-5 lg:grid-cols-3 xl:grid-cols-5">
-          {CARDS.map((p) => (
+          {CARDS.map((p, i) => (
             <motion.a
               key={p.code}
               href={`${BRAND.registerUrl}?plan=${p.code}`}
-              whileHover={{ y: -4 }}
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, margin: "-8%" }}
+              transition={{ delay: i * 0.05, duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              whileHover={{ y: -6, scale: 1.015 }}
+              whileTap={{ scale: 0.985 }}
               className={`group flex min-h-[280px] flex-col rounded-[1.5rem] border px-5 py-7 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:px-6 md:py-8 ${
                 p.highlight
                   ? "border-ink bg-ink text-white shadow-[0_36px_80px_-34px_rgba(12,12,12,0.65)] lg:-translate-y-2"
-                  : "border-line bg-white/90 text-ink shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-sm hover:border-ink/20 hover:shadow-[0_24px_56px_-28px_rgba(10,10,10,0.35)]"
+                  : "border-white/70 bg-white/70 text-ink shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-xl hover:border-ink/20 hover:bg-white/90 hover:shadow-[0_24px_56px_-28px_rgba(10,10,10,0.35)]"
               }`}
             >
               {p.highlight ? (

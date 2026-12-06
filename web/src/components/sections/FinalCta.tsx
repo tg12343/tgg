@@ -1,8 +1,9 @@
 "use client";
 
+import { MagneticCta } from "@/components/MagneticCta";
 import { ParticleField } from "@/components/ParticleField";
+import { Reveal } from "@/components/Reveal";
 import { BRAND } from "@/lib/brand";
-import { motion } from "motion/react";
 
 export function FinalCta() {
   return (
@@ -17,7 +18,7 @@ export function FinalCta() {
         <ParticleField count={36} />
       </div>
 
-      <div className="relative mx-auto max-w-3xl text-center">
+      <Reveal className="relative mx-auto max-w-3xl text-center">
         <h2 className="font-display text-[2rem] font-bold tracking-tight text-ink md:text-5xl">
           Protect the channel.
           <br />
@@ -27,30 +28,23 @@ export function FinalCta() {
           Pick a plan, complete payment, get access on Telegram. Questions? Message us anytime.
         </p>
         <div className="mt-9 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
-          <motion.a
+          <MagneticCta
             href={BRAND.registerUrl}
-            whileHover={{ scale: 1.04, y: -1 }}
-            whileTap={{ scale: 0.98 }}
-            className="inline-flex justify-center rounded-full bg-accent px-8 py-3.5 text-sm font-semibold text-white shadow-[0_20px_50px_-22px_rgba(13,122,95,0.75)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="inline-flex justify-center rounded-full bg-accent px-8 py-3.5 text-sm font-semibold text-white shadow-[0_20px_50px_-22px_rgba(13,122,95,0.75)]"
           >
             Get access
-          </motion.a>
-          <motion.a
+          </MagneticCta>
+          <MagneticCta
             href={BRAND.contactTelegramUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            whileHover={{ scale: 1.04, y: -1 }}
-            whileTap={{ scale: 0.98 }}
-            className="inline-flex items-center justify-center gap-2 rounded-full border border-line-strong bg-white px-8 py-3.5 text-sm font-semibold text-ink shadow-sm transition hover:border-ink/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            external
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-white/80 bg-white/70 px-8 py-3.5 text-sm font-semibold text-ink shadow-[0_12px_40px_-24px_rgba(10,10,10,0.35)] backdrop-blur-xl transition hover:bg-white"
           >
             <TelegramGlyph />
             {BRAND.contactTelegramLabel}
-          </motion.a>
+          </MagneticCta>
         </div>
-        <p className="mt-4 text-[13px] text-ink-faint">
-          @{BRAND.contactUsername}
-        </p>
-      </div>
+        <p className="mt-4 text-[13px] text-ink-faint">@{BRAND.contactUsername}</p>
+      </Reveal>
     </section>
   );
 }

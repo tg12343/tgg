@@ -1,0 +1,14 @@
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/01-match-winner.webp	🏆	01-match-winner
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/02-entries.webp	🎟️	02-entries
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/03-ghoda-entry.webp	🐴	03-ghoda-entry
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/04-voice-note.webp	🎤	04-voice-note
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/05-no-cutting-win.webp	🔒	05-no-cutting-win
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/06-cash-out.webp	💰	06-cash-out
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/07-good-morning.webp	🌅	07-good-morning
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/08-good-night.webp	🌙	08-good-night
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/09-motivation.webp	💪	09-motivation
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/10-promo-update.webp	📢	10-promo-update
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/11-live.webp	🔴	11-live
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/12-result.webp	✅	12-result
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/13-toss.webp	🪙	13-toss
+/Users/chinmay/Developer/telegram/assets/stickers-v2/telegram-ready/14-start-match.webp	🏏	14-start-match

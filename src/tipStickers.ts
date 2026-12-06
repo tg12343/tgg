@@ -1,22 +1,65 @@
 /**
- * Scenario stickers for public tip teasers (pack: TGProtection).
- * https://t.me/addstickers/TGProtection
+ * Scenario stickers for public tip teasers.
+ * Pack: https://t.me/addstickers/TGProtectionV2_by_Tg_Protection_agent
  */
 import { env } from "./config.js";
 import * as tg from "./tg.js";
 
-export type TipScenario = "match_start" | "live" | "offer" | "news" | "tip";
+export type TipScenario =
+  | "match_winner"
+  | "entries"
+  | "ghoda_entry"
+  | "voice_note"
+  | "no_cutting_win"
+  | "cash_out"
+  | "good_morning"
+  | "good_night"
+  | "motivation"
+  | "promo_update"
+  | "live"
+  | "result"
+  | "toss"
+  | "start_match"
+  | "tip";
 
-const DEFAULT_SET = "TGProtection";
+const DEFAULT_SET = "TGProtectionV2_by_Tg_Protection_agent";
 
-/** Emoji used when publishing the pack (one per sticker). */
-const SCENARIO_EMOJI: Record<TipScenario, string> = {
-  match_start: "🏏",
-  live: "⚡",
-  offer: "🎁",
-  news: "📰",
-  tip: "✨",
+/** Emoji used when publishing the pack (one per sticker) — must match upload. */
+export const SCENARIO_EMOJI: Record<TipScenario, string> = {
+  match_winner: "🏆",
+  entries: "🎟️",
+  ghoda_entry: "🐴",
+  voice_note: "🎤",
+  no_cutting_win: "🔒",
+  cash_out: "💰",
+  good_morning: "🌅",
+  good_night: "🌙",
+  motivation: "💪",
+  promo_update: "📢",
+  live: "🔴",
+  result: "✅",
+  toss: "🪙",
+  start_match: "🏏",
+  tip: "🏆", // fallback → match winner sticker
 };
+
+/** Pack order (same as upload). */
+const PACK_ORDER: TipScenario[] = [
+  "match_winner",
+  "entries",
+  "ghoda_entry",
+  "voice_note",
+  "no_cutting_win",
+  "cash_out",
+  "good_morning",
+  "good_night",
+  "motivation",
+  "promo_update",
+  "live",
+  "result",
+  "toss",
+  "start_match",
+];
 
 let cache: { at: number; byScenario: Partial<Record<TipScenario, string>> } | null = null;
 const CACHE_MS = 6 * 60 * 60 * 1000;
@@ -29,33 +72,84 @@ export function pickTipScenario(text: string): TipScenario {
   const t = String(text || "").toLowerCase();
   if (!t.trim()) return "tip";
 
+  // Voice note / audio tip
+  if (/\b(voice\s*note|audio\s*tip|voice\s*msg|vn\b|listen)\b/.test(t)) {
+    return "voice_note";
+  }
+
+  // Ghoda / horse-style entry
+  if (/\b(ghoda|ghod[ae]|horse\s*entry|race\s*entry)\b/.test(t)) {
+    return "ghoda_entry";
+  }
+
+  // No cutting / full win locked
+  if (/\b(no\s*cutting|without\s*cutting|full\s*win|lock(ed)?\s*win|no\s*cut)\b/.test(t)) {
+    return "no_cutting_win";
+  }
+
+  // Cash out
+  if (/\b(cash\s*out|cashout|book\s*profit|secure\s*profit)\b/.test(t)) {
+    return "cash_out";
+  }
+
+  // Entries
+  if (/\b(entr(y|ies)|ticket|join\s*now|slot|booking)\b/.test(t)) {
+    return "entries";
+  }
+
+  // Promo / offer / links
   if (
-    /\b(download|referral|refer|promo|bonus|offer|app\s*link|install|sign\s*up|register|invite)\b/.test(
+    /\b(download|referral|refer|promo|bonus|offer|app\s*link|install|sign\s*up|register|invite|promotion)\b/.test(
       t
     ) ||
     /wa\.link|bit\.ly|t\.me\/\+|play\.google|apps\.apple/.test(t)
   ) {
-    return "offer";
+    return "promo_update";
   }
-  if (
-    /\b(news|update|breaking|result|final|scorecard|winner|jeet|headline)\b/.test(t)
-  ) {
-    return "news";
+
+  // Good morning / night
+  if (/\b(good\s*morning|gm\b|suprabhat|subah)\b/.test(t)) return "good_morning";
+  if (/\b(good\s*night|gn\b|shubh\s*ratri)\b/.test(t)) return "good_night";
+
+  // Motivation
+  if (/\b(motivation|motivational|believe|hustle|never\s*give\s*up|inspire)\b/.test(t)) {
+    return "motivation";
   }
+
+  // Toss
+  if (/\b(toss)\b/.test(t)) return "toss";
+
+  // Start match
   if (
-    /\b(live|over|overs|innings?|power\s*play|\bpp\b|session|between\s*overs|in[- ]play)\b/.test(
+    /\b(match\s*start|starting|line[- ]?up|xi\b|kick\s*off|shuru|about\s*to\s*start|warm[- ]?up|start\s*match)\b/.test(
       t
     )
+  ) {
+    return "start_match";
+  }
+
+  // Live
+  if (
+    /\b(live|over|overs|innings?|power\s*play|\bpp\b|session|between\s*overs|in[- ]play)\b/.test(t)
   ) {
     return "live";
   }
+
+  // Result / winner
   if (
-    /\b(match\s*start|starting|toss|line[- ]?up|xi\b|kick\s*off|shuru|about\s*to\s*start|warm[- ]?up)\b/.test(
-      t
-    )
+    /\b(result|final|scorecard|winner|jeet|won|loss\s*cut|losscut|match\s*winner)\b/.test(t)
   ) {
-    return "match_start";
+    if (/\b(match\s*winner|winner)\b/.test(t) && !/\b(result|scorecard)\b/.test(t)) {
+      return "match_winner";
+    }
+    return "result";
   }
+
+  if (/\b(match\s*winner)\b/.test(t)) return "match_winner";
+
+  // News / update without promo → result-style tip fallback
+  if (/\b(news|update|breaking|headline)\b/.test(t)) return "result";
+
   return "tip";
 }
 
@@ -78,21 +172,24 @@ export async function loadTipStickerFileIds(
   for (const [scenario, emoji] of Object.entries(SCENARIO_EMOJI) as Array<
     [TipScenario, string]
   >) {
-    const hit = stickers.find((s) => emojiOf(s).includes(emoji));
+    if (scenario === "tip") continue;
+    const hit = stickers.find((s) => emojiOf(s).includes(emoji) || emojiOf(s) === emoji);
     if (hit?.file_id) byScenario[scenario] = String(hit.file_id);
   }
 
   // Fallback: pack order if emoji mapping missed some
-  const order: TipScenario[] = ["match_start", "live", "offer", "news", "tip"];
-  for (let i = 0; i < order.length; i++) {
-    const sc = order[i];
+  for (let i = 0; i < PACK_ORDER.length; i++) {
+    const sc = PACK_ORDER[i];
     if (!byScenario[sc] && stickers[i]?.file_id) {
       byScenario[sc] = String(stickers[i].file_id);
     }
   }
-  if (!byScenario.tip && stickers[0]?.file_id) {
-    byScenario.tip = String(stickers[0].file_id);
-  }
+
+  // Generic tip → match winner (first) or any available
+  byScenario.tip =
+    byScenario.match_winner ||
+    byScenario.result ||
+    (stickers[0]?.file_id ? String(stickers[0].file_id) : undefined);
 
   cache = { at: Date.now(), byScenario };
   return byScenario;

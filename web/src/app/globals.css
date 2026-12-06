@@ -42,7 +42,35 @@
 }
 
 html {
-  scroll-behavior: smooth;
+  /* Native scroll — Lenis handles desktop wheel only; smooth CSS fights it */
+  scroll-behavior: auto;
+}
+
+@media (max-width: 767px) {
+  .orb,
+  .light-beam,
+  .light-beam-b,
+  .hero-spotlight {
+    animation: none !important;
+    filter: none !important;
+    opacity: 0.35 !important;
+  }
+
+  .glass-nav {
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .section-mesh {
+    background: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(13, 122, 95, 0.06), transparent 55%),
+      var(--bg);
+  }
+}
+
+/* Below-fold sections paint cheaper while scrolling */
+main > section:not(:first-child) {
+  content-visibility: auto;
+  contain-intrinsic-size: 800px;
 }
 
 body {

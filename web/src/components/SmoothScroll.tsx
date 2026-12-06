@@ -3,17 +3,24 @@
 import Lenis from "lenis";
 import { useEffect } from "react";
 
-/** Apple-like inertia scrolling (respects reduced motion). */
+/**
+ * Desktop-only light inertia. Touch/mobile keeps native scroll (faster, no jank).
+ */
 export function SmoothScroll() {
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) return;
+    const finePointer = window.matchMedia("(pointer: fine)").matches;
+    const wide = window.matchMedia("(min-width: 768px)").matches;
+    if (reduce || !finePointer || !wide) return;
 
     const lenis = new Lenis({
-      duration: 1.15,
-      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      // Snappy — not syrupy
+      duration: 0.72,
+      easing: (t) => 1 - Math.pow(1 - t, 3),
       smoothWheel: true,
-      touchMultiplier: 1.6,
+      wheelMultiplier: 1.05,
+      touchMultiplier: 1.2,
+      autoRaf: false,
     });
 
     let frame = 0;

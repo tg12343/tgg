@@ -41,7 +41,7 @@ export function Pricing() {
               className={`group flex min-h-[280px] flex-col rounded-[1.5rem] border px-5 py-7 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:px-6 md:py-8 ${
                 p.highlight
                   ? "border-ink bg-ink text-white shadow-[0_36px_80px_-34px_rgba(12,12,12,0.65)] lg:-translate-y-2"
-                  : "border-white/70 bg-white/70 text-ink shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-xl hover:border-ink/20 hover:bg-white/90 hover:shadow-[0_24px_56px_-28px_rgba(10,10,10,0.35)]"
+                  : "border-line bg-white text-ink shadow-[0_18px_48px_-30px_rgba(10,10,10,0.22)] hover:border-ink/20 hover:shadow-[0_24px_56px_-28px_rgba(10,10,10,0.32)] md:border-white/70 md:bg-white/85 md:backdrop-blur-sm"
               }`}
             >
               {p.highlight ? (

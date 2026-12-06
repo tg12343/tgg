@@ -72,7 +72,7 @@ export function PinnedStory() {
         <div className="orb orb-story-a" />
         <div className="orb orb-story-b" />
         <div className="section-mesh" />
-        <ParticleField count={32} />
+        <ParticleField count={14} />
       </div>
 
       <div className="relative mx-auto max-w-6xl">

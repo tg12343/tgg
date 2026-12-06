@@ -15,7 +15,7 @@ export function FinalCta() {
         <div className="orb orb-a" style={{ top: "-5%", right: "12%", opacity: 0.95 }} />
         <div className="orb orb-c" style={{ top: "40%", left: "20%", opacity: 0.8 }} />
         <div className="light-beam" style={{ opacity: 0.35 }} />
-        <ParticleField count={36} />
+        <ParticleField count={12} />
       </div>
 
       <Reveal className="relative mx-auto max-w-3xl text-center">

@@ -16,7 +16,7 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
 const glass =
-  "relative overflow-hidden rounded-[1.35rem] border border-white/12 bg-white/[0.06] p-5 backdrop-blur-md transition hover:border-white/22 hover:bg-white/[0.1] md:p-6";
+  "relative overflow-hidden rounded-[1.35rem] border border-white/12 bg-white/[0.07] p-5 transition hover:border-white/22 hover:bg-white/[0.11] md:bg-white/[0.06] md:p-6 md:backdrop-blur-sm";
 
 export function Features() {
   return (
@@ -45,7 +45,7 @@ export function Features() {
             background: "radial-gradient(circle, rgba(13,122,95,0.28), transparent 70%)",
           }}
         />
-        <ParticleField count={40} tone="dark" />
+        <ParticleField count={16} tone="dark" />
       </div>
 
       <div className="relative mx-auto max-w-6xl">

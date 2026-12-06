@@ -18,13 +18,22 @@ export function Hero() {
   const ref = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<"before" | "after">("before");
   const [paused, setPaused] = useState(false);
+  const [parallaxOn, setParallaxOn] = useState(false);
   const { scrollYProgress } = useScroll({
     target: ref,
     offset: ["start start", "end start"],
   });
-  const yPhone = useTransform(scrollYProgress, [0, 1], [0, 56]);
-  const yGlow = useTransform(scrollYProgress, [0, 1], [0, -36]);
-  const opacityHero = useTransform(scrollYProgress, [0, 0.9], [1, 0.4]);
+  const yPhone = useTransform(scrollYProgress, [0, 1], [0, parallaxOn ? 48 : 0]);
+  const yGlow = useTransform(scrollYProgress, [0, 1], [0, parallaxOn ? -28 : 0]);
+  const opacityHero = useTransform(scrollYProgress, [0, 0.9], [1, parallaxOn ? 0.55 : 1]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px) and (pointer: fine)");
+    const sync = () => setParallaxOn(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     if (paused) return;
@@ -53,7 +62,7 @@ export function Hero() {
         <div className="orb orb-b" />
         <div className="orb orb-c" />
         <div className="section-mesh opacity-70" />
-        <ParticleField count={56} />
+        <ParticleField count={22} />
         <div className="hero-vignette" />
       </motion.div>
 
@@ -65,10 +74,9 @@ export function Hero() {
             className="pointer-events-auto absolute rounded-full border border-white/70 bg-white/55 px-3.5 py-1.5 text-[11px] font-semibold text-ink-soft shadow-[0_12px_40px_-18px_rgba(10,10,10,0.45)] backdrop-blur-xl transition hover:bg-white/80 hover:text-ink"
             style={{ left: chip.x, top: chip.y }}
             initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: [0, i % 2 === 0 ? -8 : 8, 0] }}
+            animate={{ opacity: 1, y: 0 }}
             transition={{
-              opacity: { delay: 0.5 + i * 0.08, duration: 0.5 },
-              y: { duration: 5 + i, repeat: Infinity, ease: "easeInOut" },
+              opacity: { delay: 0.45 + i * 0.06, duration: 0.45 },
             }}
             onClick={() => pickMode(chip.mode)}
           >

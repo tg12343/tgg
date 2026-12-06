@@ -42,7 +42,7 @@ let tipSweepTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
  * Exact clone mode: any channel post from humans in verified channels
- * (text, photo, video, sticker, GIF, voice, …). Albums still skipped (multi-mid).
+ * (text, photo, video, sticker, GIF, voice, albums, …).
  */
 function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string | true {
   if (!echoEnabled()) return "echo_disabled";
@@ -51,12 +51,87 @@ function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string
     return `not_verified chat=${item.chat_id}`;
   }
   if (item.from_is_bot || item.from_id === id) return "from_bot";
-  if (item.media_group_id) return "album";
   const text = (item.text || "").trim();
   if (echoMarker() && text.includes(echoMarker())) return "own_stamp";
-  // Need some payload (copyMessage needs a real message_id — always present if normalized)
   if (item.message_id == null) return "empty";
   return true;
+}
+
+/** Debounce album parts until Telegram finishes sending the media group. */
+const ALBUM_WAIT_MS = 900;
+type AlbumBuf = {
+  chatId: number;
+  ids: Set<number>;
+  timer: ReturnType<typeof setTimeout>;
+  token: string;
+};
+const albumBuffers = new Map<string, AlbumBuf>();
+
+function albumKey(chatId: number, groupId: string) {
+  return `${chatId}:${groupId}`;
+}
+
+async function flushAlbum(key: string) {
+  const buf = albumBuffers.get(key);
+  if (!buf) return;
+  albumBuffers.delete(key);
+  clearTimeout(buf.timer);
+  const ids = [...buf.ids].sort((a, b) => a - b);
+  if (!ids.length) return;
+  const t0 = Date.now();
+  try {
+    await tg.copyMessages(buf.token, buf.chatId, buf.chatId, ids, {
+      protect_content: true,
+    });
+  } catch (err: any) {
+    pollStatus.last_error = `album clone: ${err?.message || err}`;
+    console.warn("album clone failed", key, err?.message || err);
+    pollStatus.last_echo_ms = Date.now() - t0;
+    return;
+  }
+
+  try {
+    await tg.deleteMessages(buf.token, buf.chatId, ids);
+    pollStatus.deleted = Number(pollStatus.deleted || 0) + ids.length;
+  } catch {
+    for (const mid of ids) {
+      try {
+        await tg.deleteMessage(buf.token, buf.chatId, mid);
+        pollStatus.deleted = Number(pollStatus.deleted || 0) + 1;
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+  pollStatus.echoed = Number(pollStatus.echoed || 0) + 1;
+  pollStatus.albums_cloned = Number(pollStatus.albums_cloned || 0) + 1;
+  pollStatus.last_echo_ms = Date.now() - t0;
+}
+
+function queueAlbumPart(token: string, item: any) {
+  const chatId = Number(item.chat_id);
+  const groupId = String(item.media_group_id);
+  const mid = Number(item.message_id);
+  const key = albumKey(chatId, groupId);
+  let buf = albumBuffers.get(key);
+  if (!buf) {
+    buf = {
+      chatId,
+      ids: new Set<number>(),
+      token,
+      timer: setTimeout(() => {
+        void flushAlbum(key);
+      }, ALBUM_WAIT_MS),
+    };
+    albumBuffers.set(key, buf);
+  } else {
+    clearTimeout(buf.timer);
+    buf.timer = setTimeout(() => {
+      void flushAlbum(key);
+    }, ALBUM_WAIT_MS);
+    buf.token = token;
+  }
+  buf.ids.add(mid);
 }
 
 let verifiedCache: { at: number; ids: Set<number> } | null = null;
@@ -240,15 +315,6 @@ export async function handleUpdate(token: string, update: any) {
   const item = tg.normalizeUpdate(update);
   if (!item) return;
 
-  // Albums skipped (multi-message).
-  if (item.chat_type === "channel" && item.media_group_id) {
-    const verifiedIds = await verifiedChannelIds();
-    if (verifiedIds.has(Number(item.chat_id))) {
-      pollStatus.ignored_media = Number(pollStatus.ignored_media || 0) + 1;
-    }
-    return;
-  }
-
   const verifiedIds = await verifiedChannelIds();
   const consider = shouldConsider(item, id, verifiedIds);
   if (consider !== true) {
@@ -256,6 +322,12 @@ export async function handleUpdate(token: string, update: any) {
       pollStatus.last_skip = consider;
       console.warn("echo skip", consider, "chat", item.chat_id, "mid", item.message_id);
     }
+    return;
+  }
+
+  // Media groups: buffer parts, then copyMessages (keeps album) + deleteMessages
+  if (item.media_group_id) {
+    queueAlbumPart(token, item);
     return;
   }
 

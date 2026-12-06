@@ -136,6 +136,42 @@ export async function copyMessage(
   return apiCall(token, "copyMessage", payload);
 }
 
+/** Album-safe multi clone — Telegram keeps media_group grouping. Max 100 ids. */
+export async function copyMessages(
+  token: string,
+  chatId: string | number,
+  fromChatId: string | number,
+  messageIds: number[],
+  opts: { protect_content?: boolean } = {}
+) {
+  const ids = [...new Set(messageIds.map(Number).filter((n) => Number.isFinite(n)))].sort(
+    (a, b) => a - b
+  );
+  if (!ids.length) throw new Error("copyMessages: empty message_ids");
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    from_chat_id: fromChatId,
+    message_ids: ids.slice(0, 100),
+  };
+  if (opts.protect_content) payload.protect_content = true;
+  return apiCall(token, "copyMessages", payload);
+}
+
+export async function deleteMessages(
+  token: string,
+  chatId: string | number,
+  messageIds: number[]
+) {
+  const ids = [...new Set(messageIds.map(Number).filter((n) => Number.isFinite(n)))].sort(
+    (a, b) => a - b
+  );
+  if (!ids.length) return true;
+  return apiCall(token, "deleteMessages", {
+    chat_id: chatId,
+    message_ids: ids.slice(0, 100),
+  });
+}
+
 export async function sendPhoto(
   token: string,
   chatId: string | number | null | undefined,

@@ -9,7 +9,13 @@ import {
   getBotUsername,
   setBotIdentity,
 } from "./runtime.js";
-import { forgetTip } from "./tipReveal.js";
+import {
+  buildTipTeaserHtml,
+  forgetTip,
+  storeTip,
+  tipRevealKeyboard,
+} from "./tipReveal.js";
+import { loadTipStickerFileIds, resolveTipStickerFileId } from "./tipStickers.js";
 import * as tg from "./tg.js";
 
 export { getBotId, getBotSnapshot, getBotUsername };
@@ -71,8 +77,8 @@ function isCloneSkip(chatId: number, messageId: number): boolean {
 }
 
 /**
- * Exact clone mode: any channel post from humans in verified channels
- * (text, photo, video, sticker, GIF, voice, albums, …).
+ * Tip-wrap text / captioned media → scenario sticker + Open button (protected).
+ * Albums → protected copyMessages. Stickers / GIFs / voice / bare media left alone.
  */
 function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string | true {
   if (!echoEnabled()) return "echo_disabled";
@@ -80,14 +86,37 @@ function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string
   if (item.chat_id == null || !verifiedIds.has(Number(item.chat_id))) {
     return `not_verified chat=${item.chat_id}`;
   }
-  // Edits of an already-published post — don't clone again
   if (item.is_edit) return "edit";
   if (isCloneSkip(Number(item.chat_id), Number(item.message_id))) return "clone_skip";
   if (item.from_is_bot || item.from_id === id || item.via_bot_id === id) return "from_bot";
+
+  // Albums handled separately (protected multi-copy)
+  if (item.media_group_id) return true;
+
+  if (item.is_voice || item.is_video_note) return "leave_voice";
+  if (item.is_sticker) return "leave_sticker";
+  if (item.is_animation) return "leave_gif";
+  if (item.has_photo && !item.has_caption && !item.has_text_body) return "leave_photo_only";
+  if (item.has_video && !item.has_caption && !item.has_text_body) return "leave_video_only";
+
   const text = (item.text || "").trim();
+  if (!text) return "empty";
   if (echoMarker() && text.includes(echoMarker())) return "own_stamp";
   if (item.message_id == null) return "empty";
   return true;
+}
+
+type EchoBuild =
+  | { post: string; photoFileId: string | null }
+  | { skip: true; reason: string };
+
+/** Exact admin tip text for ephemeral reveal — no rewrite. */
+function buildEchoPayload(item: any): EchoBuild {
+  const raw = (item.text || "").trim();
+  const photoFileId = item.photo_file_id ? String(item.photo_file_id) : null;
+  if (!raw && !photoFileId) return { skip: true, reason: "empty" };
+  pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
+  return { post: raw, photoFileId };
 }
 
 /** Debounce album parts until Telegram finishes sending the media group. */
@@ -290,50 +319,63 @@ function stopTipSweepLoop() {
 }
 
 /**
- * Exact clone: copyMessage keeps text entities, stickers, GIFs, media.
- * Inline buttons are NOT copied by Telegram — re-attach reply_markup when present.
- * Then delete the original admin draft.
- * Mark both source + new ids so the clone update never re-enters this path.
+ * Public post: scenario sticker + Open tip button (protect_content).
+ * Full tip text is stored and shown only after tap (ephemeral).
  */
-async function publishClean(token: string, item: any) {
+async function publishClean(
+  token: string,
+  item: any,
+  built: { post: string; photoFileId: string | null }
+) {
+  const fullTip = built.post;
+  const labelSrc = fullTip || (built.photoFileId ? "photo" : "");
   const chatId = Number(item.chat_id);
   const messageId = Number(item.message_id);
-  pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
   rememberCloneSkip(chatId, messageId);
 
-  let copied: any = null;
-  try {
-    const opts: { protect_content: boolean; reply_markup?: unknown } = {
+  const tipKb = await tipRevealKeyboard(labelSrc, null, chatId);
+  const { scenario, fileId } = await resolveTipStickerFileId(token, fullTip);
+  pollStatus.last_tip_scenario = scenario;
+
+  let sent: any;
+  if (fileId) {
+    sent = await tg.sendSticker(token, chatId, fileId, {
       protect_content: true,
-    };
-    if (item.reply_markup) opts.reply_markup = item.reply_markup;
-    copied = await tg.copyMessage(token, chatId, chatId, messageId, opts);
-  } catch (err: any) {
-    // If keyboard re-attach fails (e.g. invalid markup), still clone content
-    if (item.reply_markup) {
-      try {
-        copied = await tg.copyMessage(token, chatId, chatId, messageId, {
-          protect_content: true,
-        });
-      } catch (err2: any) {
-        pollStatus.last_error = `copy failed: ${err2?.message || err2}`;
-        throw err2;
-      }
-    } else {
-      pollStatus.last_error = `copy failed: ${err?.message || err}`;
-      throw err;
-    }
+      reply_markup: tipKb,
+    });
+    pollStatus.tip_stickers = Number(pollStatus.tip_stickers || 0) + 1;
+  } else {
+    const teaser = await buildTipTeaserHtml(fullTip, chatId);
+    sent = await tg.sendMessage(token, chatId, teaser, {
+      parse_mode: "HTML",
+      protect_content: true,
+      reply_markup: tipKb,
+    });
+    pollStatus.last_error = "tip sticker missing — used text teaser fallback";
   }
 
-  const newId = Number(copied?.message_id);
-  if (Number.isFinite(newId)) rememberCloneSkip(chatId, newId);
+  const mid = Number(sent?.message_id || 0);
+  if (mid) {
+    rememberCloneSkip(chatId, mid);
+    await storeTip(chatId, mid, fullTip, built.photoFileId);
+    try {
+      await tg.editMessageReplyMarkup(
+        token,
+        chatId,
+        mid,
+        await tipRevealKeyboard(labelSrc, mid, chatId)
+      );
+    } catch (editErr: any) {
+      console.warn("tip keyboard mid-bind failed", editErr?.message || editErr);
+    }
+  }
 
   try {
     await tg.deleteMessage(token, chatId, messageId);
     pollStatus.deleted = Number(pollStatus.deleted || 0) + 1;
   } catch (delExc: any) {
-    pollStatus.last_error = `cloned ok, delete failed: ${delExc?.message || delExc}`;
-    console.warn("clone delete failed", chatId, messageId, delExc?.message || delExc);
+    pollStatus.last_error = `posted ok, delete failed: ${delExc?.message || delExc}`;
+    console.warn("tip delete failed", chatId, messageId, delExc?.message || delExc);
   }
   pollStatus.echoed = Number(pollStatus.echoed || 0) + 1;
 }
@@ -390,17 +432,24 @@ export async function handleUpdate(token: string, update: any) {
     return;
   }
 
-  // Media groups: buffer parts, then copyMessages (keeps album) + deleteMessages
+  // Media groups: protected album copy (no tip wrap)
   if (item.media_group_id) {
     queueAlbumPart(token, item);
     return;
   }
 
   const t0 = Date.now();
+  const built = buildEchoPayload(item);
+  if ("skip" in built) {
+    pollStatus.last_error = `echo skipped: ${built.reason}`;
+    pollStatus.last_echo_ms = Date.now() - t0;
+    return;
+  }
   try {
-    await publishClean(token, item);
+    await publishClean(token, item, built);
   } catch (err: any) {
-    console.warn("clone failed", err?.message || err);
+    console.warn("tip wrap failed", err?.message || err);
+    pollStatus.last_error = `tip wrap: ${err?.message || err}`;
   }
   pollStatus.last_echo_ms = Date.now() - t0;
 }
@@ -423,6 +472,12 @@ async function bootBot() {
   pollStatus.ai_reasoning = null;
   pollStatus.ai_rag = false;
   pollStatus.ai_moderation = false;
+  try {
+    const map = await loadTipStickerFileIds(token);
+    pollStatus.tip_stickers = Object.keys(map).filter((k) => map[k as keyof typeof map]).length;
+  } catch (err: any) {
+    pollStatus.last_error = `tip stickers: ${err?.message || err}`;
+  }
   try {
     const n = await db.sweepExpiredPlans();
     pollStatus.last_expiry_sweep = new Date().toISOString();

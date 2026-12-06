@@ -388,15 +388,18 @@ export function normalizeUpdate(update: any) {
     msg.video?.file_id ||
     (Array.isArray(msg.video?.thumb) ? null : msg.video?.file_id) ||
     null;
+  const viaBot = msg.via_bot || null;
   return {
     update_id: update.update_id,
     kind: chat.type === "channel" ? "channel_post" : "message",
+    is_edit: Boolean(update.edited_message || update.edited_channel_post),
     chat_id: chat.id,
     chat_username: chat.username,
     chat_title: chat.title || chat.username || String(chat.id),
     chat_type: chat.type,
     from_id: user.id,
     from_is_bot: Boolean(user.is_bot),
+    via_bot_id: viaBot?.id != null ? Number(viaBot.id) : null,
     from_name: user.first_name || user.username || "channel/unknown",
     message_id: msg.message_id,
     /** Body text or caption (for tip storage). */
@@ -413,6 +416,7 @@ export function normalizeUpdate(update: any) {
     is_animation: Boolean(msg.animation),
     /** Inline / reply keyboards — copyMessage does not keep these unless re-attached. */
     reply_markup: msg.reply_markup || null,
+    has_protect_content: Boolean(msg.has_protected_content),
     media_group_id: msg.media_group_id ? String(msg.media_group_id) : null,
     date: msg.date,
   };

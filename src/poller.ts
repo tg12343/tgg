@@ -40,6 +40,36 @@ export const pollStatus: Record<string, unknown> = {
 let pollAbort: AbortController | null = null;
 let tipSweepTimer: ReturnType<typeof setInterval> | null = null;
 
+/** Skip our own clones — copyMessage posts often lack from.is_bot and would loop. */
+const cloneSkipUntil = new Map<string, number>();
+const CLONE_SKIP_MS = 120_000;
+
+function cloneSkipKey(chatId: number, messageId: number) {
+  return `${chatId}:${messageId}`;
+}
+
+function rememberCloneSkip(chatId: number, messageId: number) {
+  if (!Number.isFinite(chatId) || !Number.isFinite(messageId)) return;
+  cloneSkipUntil.set(cloneSkipKey(chatId, messageId), Date.now() + CLONE_SKIP_MS);
+  if (cloneSkipUntil.size > 4000) {
+    const now = Date.now();
+    for (const [k, until] of cloneSkipUntil) {
+      if (until <= now) cloneSkipUntil.delete(k);
+    }
+  }
+}
+
+function isCloneSkip(chatId: number, messageId: number): boolean {
+  const k = cloneSkipKey(chatId, messageId);
+  const until = cloneSkipUntil.get(k);
+  if (until == null) return false;
+  if (Date.now() > until) {
+    cloneSkipUntil.delete(k);
+    return false;
+  }
+  return true;
+}
+
 /**
  * Exact clone mode: any channel post from humans in verified channels
  * (text, photo, video, sticker, GIF, voice, albums, …).
@@ -50,7 +80,10 @@ function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string
   if (item.chat_id == null || !verifiedIds.has(Number(item.chat_id))) {
     return `not_verified chat=${item.chat_id}`;
   }
-  if (item.from_is_bot || item.from_id === id) return "from_bot";
+  // Edits of an already-published post — don't clone again
+  if (item.is_edit) return "edit";
+  if (isCloneSkip(Number(item.chat_id), Number(item.message_id))) return "clone_skip";
+  if (item.from_is_bot || item.from_id === id || item.via_bot_id === id) return "from_bot";
   const text = (item.text || "").trim();
   if (echoMarker() && text.includes(echoMarker())) return "own_stamp";
   if (item.message_id == null) return "empty";
@@ -78,11 +111,21 @@ async function flushAlbum(key: string) {
   clearTimeout(buf.timer);
   const ids = [...buf.ids].sort((a, b) => a - b);
   if (!ids.length) return;
+  for (const mid of ids) rememberCloneSkip(buf.chatId, mid);
   const t0 = Date.now();
   try {
-    await tg.copyMessages(buf.token, buf.chatId, buf.chatId, ids, {
+    const copied = await tg.copyMessages(buf.token, buf.chatId, buf.chatId, ids, {
       protect_content: true,
     });
+    const newIds = Array.isArray(copied)
+      ? copied
+      : Array.isArray((copied as any)?.message_ids)
+        ? (copied as any).message_ids
+        : [];
+    for (const entry of newIds) {
+      const mid = Number(entry?.message_id ?? entry);
+      if (Number.isFinite(mid)) rememberCloneSkip(buf.chatId, mid);
+    }
   } catch (err: any) {
     pollStatus.last_error = `album clone: ${err?.message || err}`;
     console.warn("album clone failed", key, err?.message || err);
@@ -250,23 +293,26 @@ function stopTipSweepLoop() {
  * Exact clone: copyMessage keeps text entities, stickers, GIFs, media.
  * Inline buttons are NOT copied by Telegram — re-attach reply_markup when present.
  * Then delete the original admin draft.
+ * Mark both source + new ids so the clone update never re-enters this path.
  */
 async function publishClean(token: string, item: any) {
   const chatId = Number(item.chat_id);
   const messageId = Number(item.message_id);
   pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
+  rememberCloneSkip(chatId, messageId);
 
+  let copied: any = null;
   try {
     const opts: { protect_content: boolean; reply_markup?: unknown } = {
       protect_content: true,
     };
     if (item.reply_markup) opts.reply_markup = item.reply_markup;
-    await tg.copyMessage(token, chatId, chatId, messageId, opts);
+    copied = await tg.copyMessage(token, chatId, chatId, messageId, opts);
   } catch (err: any) {
     // If keyboard re-attach fails (e.g. invalid markup), still clone content
     if (item.reply_markup) {
       try {
-        await tg.copyMessage(token, chatId, chatId, messageId, {
+        copied = await tg.copyMessage(token, chatId, chatId, messageId, {
           protect_content: true,
         });
       } catch (err2: any) {
@@ -279,11 +325,15 @@ async function publishClean(token: string, item: any) {
     }
   }
 
+  const newId = Number(copied?.message_id);
+  if (Number.isFinite(newId)) rememberCloneSkip(chatId, newId);
+
   try {
     await tg.deleteMessage(token, chatId, messageId);
     pollStatus.deleted = Number(pollStatus.deleted || 0) + 1;
   } catch (delExc: any) {
     pollStatus.last_error = `cloned ok, delete failed: ${delExc?.message || delExc}`;
+    console.warn("clone delete failed", chatId, messageId, delExc?.message || delExc);
   }
   pollStatus.echoed = Number(pollStatus.echoed || 0) + 1;
 }

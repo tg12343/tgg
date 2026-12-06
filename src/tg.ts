@@ -111,6 +111,31 @@ export async function sendSticker(
   return apiCall(token, "sendSticker", payload);
 }
 
+/** Exact clone — keeps bold/italic/links/custom emoji/stickers/GIFs/media as Telegram stored them. */
+export async function copyMessage(
+  token: string,
+  chatId: string | number,
+  fromChatId: string | number,
+  messageId: number,
+  opts: {
+    protect_content?: boolean;
+    reply_markup?: unknown;
+    caption?: string;
+    parse_mode?: string;
+  } = {}
+) {
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    from_chat_id: fromChatId,
+    message_id: messageId,
+  };
+  if (opts.protect_content) payload.protect_content = true;
+  if (opts.reply_markup) payload.reply_markup = opts.reply_markup;
+  if (opts.caption != null) payload.caption = opts.caption;
+  if (opts.parse_mode) payload.parse_mode = opts.parse_mode;
+  return apiCall(token, "copyMessage", payload);
+}
+
 export async function sendPhoto(
   token: string,
   chatId: string | number | null | undefined,

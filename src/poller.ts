@@ -9,13 +9,7 @@ import {
   getBotUsername,
   setBotIdentity,
 } from "./runtime.js";
-import {
-  buildTipTeaserHtml,
-  forgetTip,
-  storeTip,
-  tipRevealKeyboard,
-} from "./tipReveal.js";
-import { loadTipStickerFileIds, resolveTipStickerFileId } from "./tipStickers.js";
+import { forgetTip } from "./tipReveal.js";
 import * as tg from "./tg.js";
 
 export { getBotId, getBotSnapshot, getBotUsername };
@@ -47,8 +41,8 @@ let pollAbort: AbortController | null = null;
 let tipSweepTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
- * Tip-wrap text / captioned media → scenario sticker + Open.
- * Leave voice, stickers, gifs, photo/video with no caption.
+ * Exact clone mode: any channel post from humans in verified channels
+ * (text, photo, video, sticker, GIF, voice, …). Albums still skipped (multi-mid).
  */
 function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string | true {
   if (!echoEnabled()) return "echo_disabled";
@@ -58,31 +52,11 @@ function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string
   }
   if (item.from_is_bot || item.from_id === id) return "from_bot";
   if (item.media_group_id) return "album";
-  if (item.is_voice || item.is_video_note) return "leave_voice";
-  if (item.is_sticker) return "leave_sticker";
-  if (item.is_animation) return "leave_gif";
-  // Photo / video with no caption → leave
-  if (item.has_photo && !item.has_caption && !item.has_text_body) return "leave_photo_only";
-  if (item.has_video && !item.has_caption && !item.has_text_body) return "leave_video_only";
-
   const text = (item.text || "").trim();
-  // Need tip text (body or caption). Photo alone already left above.
-  if (!text) return "empty";
   if (echoMarker() && text.includes(echoMarker())) return "own_stamp";
+  // Need some payload (copyMessage needs a real message_id — always present if normalized)
+  if (item.message_id == null) return "empty";
   return true;
-}
-
-type EchoBuild =
-  | { post: string; photoFileId: string | null }
-  | { skip: true; reason: string };
-
-/** Exact admin payload for ephemeral — no AI, no stamp rewrite. */
-function buildEchoPayload(item: any): EchoBuild {
-  const raw = (item.text || "").trim();
-  const photoFileId = item.photo_file_id ? String(item.photo_file_id) : null;
-  if (!raw && !photoFileId) return { skip: true, reason: "empty" };
-  pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
-  return { post: raw, photoFileId };
 }
 
 let verifiedCache: { at: number; ids: Set<number> } | null = null;
@@ -197,58 +171,29 @@ function stopTipSweepLoop() {
   tipSweepTimer = null;
 }
 
-async function publishClean(
-  token: string,
-  item: any,
-  built: { post: string; photoFileId: string | null }
-) {
-  // Public: scenario sticker + Open button (never full tip text).
-  // Ephemeral: exact admin text + photo file_id after tap.
-  const fullTip = built.post;
-  const labelSrc = fullTip || (built.photoFileId ? "photo" : "");
+/**
+ * Exact clone: copyMessage (styles / stickers / GIFs / media intact) + protect_content,
+ * then delete the original admin draft.
+ */
+async function publishClean(token: string, item: any) {
   const chatId = Number(item.chat_id);
-  const tipKb = await tipRevealKeyboard(labelSrc, null, chatId);
+  const messageId = Number(item.message_id);
+  pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
 
-  const { scenario, fileId } = await resolveTipStickerFileId(token, fullTip);
-  pollStatus.last_tip_scenario = scenario;
-
-  let sent: any;
-  if (fileId) {
-    sent = await tg.sendSticker(token, item.chat_id, fileId, {
+  try {
+    await tg.copyMessage(token, chatId, chatId, messageId, {
       protect_content: true,
-      reply_markup: tipKb,
     });
-  } else {
-    // Fallback if sticker set unavailable
-    const teaser = await buildTipTeaserHtml(fullTip, chatId);
-    sent = await tg.sendMessage(token, item.chat_id, teaser, {
-      parse_mode: "HTML",
-      protect_content: true,
-      reply_markup: tipKb,
-    });
-    pollStatus.last_error = "tip sticker missing — used text teaser fallback";
-  }
-
-  const mid = Number(sent?.message_id || 0);
-  if (mid) {
-    await storeTip(chatId, mid, fullTip, built.photoFileId);
-    try {
-      await tg.editMessageReplyMarkup(
-        token,
-        chatId,
-        mid,
-        await tipRevealKeyboard(labelSrc, mid, chatId)
-      );
-    } catch (editErr: any) {
-      console.warn("tip keyboard mid-bind failed", editErr?.message || editErr);
-    }
+  } catch (err: any) {
+    pollStatus.last_error = `copy failed: ${err?.message || err}`;
+    throw err;
   }
 
   try {
-    await tg.deleteMessage(token, item.chat_id, Number(item.message_id));
+    await tg.deleteMessage(token, chatId, messageId);
     pollStatus.deleted = Number(pollStatus.deleted || 0) + 1;
   } catch (delExc: any) {
-    pollStatus.last_error = `posted ok, delete failed: ${delExc?.message || delExc}`;
+    pollStatus.last_error = `cloned ok, delete failed: ${delExc?.message || delExc}`;
   }
   pollStatus.echoed = Number(pollStatus.echoed || 0) + 1;
 }
@@ -304,8 +249,6 @@ export async function handleUpdate(token: string, update: any) {
     return;
   }
 
-  if (!(item.text || "").trim() && !item.has_photo) return;
-
   const verifiedIds = await verifiedChannelIds();
   const consider = shouldConsider(item, id, verifiedIds);
   if (consider !== true) {
@@ -317,14 +260,11 @@ export async function handleUpdate(token: string, update: any) {
   }
 
   const t0 = Date.now();
-  const built = buildEchoPayload(item);
-  if ("skip" in built) {
-    pollStatus.last_error = `echo skipped: ${built.reason}`;
-    pollStatus.last_echo_ms = Date.now() - t0;
-    return;
+  try {
+    await publishClean(token, item);
+  } catch (err: any) {
+    console.warn("clone failed", err?.message || err);
   }
-
-  await publishClean(token, item, built);
   pollStatus.last_echo_ms = Date.now() - t0;
 }
 
@@ -341,13 +281,7 @@ async function bootBot() {
   } catch {
     pollStatus.ai_enabled = false;
   }
-  try {
-    const stickers = await loadTipStickerFileIds(token, true);
-    pollStatus.tip_stickers = Object.keys(stickers).length;
-  } catch (err: any) {
-    pollStatus.tip_stickers = 0;
-    console.warn("tip sticker pack warm failed", err?.message || err);
-  }
+  pollStatus.tip_stickers = 0;
   pollStatus.ai_model = null;
   pollStatus.ai_reasoning = null;
   pollStatus.ai_rag = false;

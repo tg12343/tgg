@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <rect width="40" height="40" rx="10" fill="#0A0A0A"/>
+  <path d="M20 8.5c-5.2 0-9.2 3.2-9.2 8.2 0 5.6 4.4 9.4 9.2 12.8 4.8-3.4 9.2-7.2 9.2-12.8 0-5-4-8.2-9.2-8.2z" fill="#0D7A5F"/>
+  <path d="M20 12.2c-3.3 0-5.8 2-5.8 5.1 0 3.7 2.9 6.3 5.8 8.6 2.9-2.3 5.8-4.9 5.8-8.6 0-3.1-2.5-5.1-5.8-5.1z" fill="#E5F3EE"/>
+  <text x="20" y="22.2" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="9" font-weight="700" fill="#0A0A0A">TG</text>
+</svg>

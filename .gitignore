@@ -1,0 +1,27 @@
+.env
+.env.local
+**/.env.local
+node_modules/
+**/node_modules/
+dist/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+posts/outbox/
+posts/sent/
+data/
+*.egg-info/
+.pytest_cache/
+**/.next/
+**/tsconfig.tsbuildinfo
+admin/node_modules/
+portal/node_modules/
+web/node_modules/
+
+# Local scratch / OCR crops — keep only official bot avatar tracked
+assets/avatar-*
+assets/bot-avatar*
+assets/token-zoom-*
+!assets/tg-protection-bot-avatar.jpg

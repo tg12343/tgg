@@ -1,0 +1,20 @@
+[Unit]
+Description=Ind Protection Telegram API + bot
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/ind-protection
+EnvironmentFile=/opt/ind-protection/.env
+ExecStart=/usr/bin/npm start --prefix /opt/ind-protection
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

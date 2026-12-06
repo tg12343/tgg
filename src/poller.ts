@@ -1,0 +1,481 @@
+import { botToken, echoEnabled, echoMarker, env, telegramMode } from "./config.js";
+import * as botFlow from "./botFlow.js";
+import * as db from "./db.js";
+import { PLAN_SYNC_MS } from "./plan.js";
+import { warmPaymentQr } from "./paymentQr.js";
+import {
+  getBotId,
+  getBotSnapshot,
+  getBotUsername,
+  setBotIdentity,
+} from "./runtime.js";
+import {
+  buildTipTeaserHtml,
+  forgetTip,
+  storeTip,
+  tipRevealKeyboard,
+} from "./tipReveal.js";
+import { loadTipStickerFileIds, resolveTipStickerFileId } from "./tipStickers.js";
+import * as tg from "./tg.js";
+
+export { getBotId, getBotSnapshot, getBotUsername };
+
+/** Tip channel-message delete cadence — light indexed batch, not every update. */
+export const TIP_SWEEP_MS = 30 * 60 * 1000;
+const TIP_SWEEP_BATCH = 40;
+const TIP_SWEEP_MAX_BATCHES = 3;
+
+export const pollStatus: Record<string, unknown> = {
+  running: false,
+  mode: "polling",
+  last_error: null,
+  updates_seen: 0,
+  echoed: 0,
+  deleted: 0,
+  ignored_clean: 0,
+  ignored_media: 0,
+  echo_enabled: true,
+  allowed_joins: 0,
+  left_unauthorized: 0,
+  audience_joins: 0,
+  audience_leaves: 0,
+  tips_swept: 0,
+  last_tip_sweep: null,
+};
+
+let pollAbort: AbortController | null = null;
+let tipSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Tip-wrap text / captioned media → scenario sticker + Open.
+ * Leave voice, stickers, gifs, photo/video with no caption.
+ */
+function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string | true {
+  if (!echoEnabled()) return "echo_disabled";
+  if (item.chat_type !== "channel") return "not_channel";
+  if (item.chat_id == null || !verifiedIds.has(Number(item.chat_id))) {
+    return `not_verified chat=${item.chat_id}`;
+  }
+  if (item.from_is_bot || item.from_id === id) return "from_bot";
+  if (item.media_group_id) return "album";
+  if (item.is_voice || item.is_video_note) return "leave_voice";
+  if (item.is_sticker) return "leave_sticker";
+  if (item.is_animation) return "leave_gif";
+  // Photo / video with no caption → leave
+  if (item.has_photo && !item.has_caption && !item.has_text_body) return "leave_photo_only";
+  if (item.has_video && !item.has_caption && !item.has_text_body) return "leave_video_only";
+
+  const text = (item.text || "").trim();
+  // Need tip text (body or caption). Photo alone already left above.
+  if (!text) return "empty";
+  if (echoMarker() && text.includes(echoMarker())) return "own_stamp";
+  return true;
+}
+
+type EchoBuild =
+  | { post: string; photoFileId: string | null }
+  | { skip: true; reason: string };
+
+/** Exact admin payload for ephemeral — no AI, no stamp rewrite. */
+function buildEchoPayload(item: any): EchoBuild {
+  const raw = (item.text || "").trim();
+  const photoFileId = item.photo_file_id ? String(item.photo_file_id) : null;
+  if (!raw && !photoFileId) return { skip: true, reason: "empty" };
+  pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
+  return { post: raw, photoFileId };
+}
+
+let verifiedCache: { at: number; ids: Set<number> } | null = null;
+const VERIFIED_TTL_MS = PLAN_SYNC_MS;
+let slowSyncTimer: ReturnType<typeof setInterval> | null = null;
+let lastSlowSyncAt = 0;
+
+export function invalidateVerifiedCache() {
+  verifiedCache = null;
+}
+
+async function verifiedChannelIds(): Promise<Set<number>> {
+  if (verifiedCache && Date.now() - verifiedCache.at < VERIFIED_TTL_MS) {
+    return verifiedCache.ids;
+  }
+  const ids = await db.listVerifiedChannelIds();
+  verifiedCache = { at: Date.now(), ids };
+  pollStatus.verified_channels = ids.size;
+  return ids;
+}
+
+export async function runSlowSync(force = false) {
+  const now = Date.now();
+  if (!force && now - lastSlowSyncAt < PLAN_SYNC_MS) return;
+  lastSlowSyncAt = now;
+  try {
+    const n = await db.sweepExpiredPlans();
+    pollStatus.last_expiry_sweep = new Date().toISOString();
+    pollStatus.expired_marked = n;
+  } catch (err: any) {
+    pollStatus.last_error = `expiry sweep: ${err?.message || err}`;
+  }
+  try {
+    verifiedCache = null;
+    await verifiedChannelIds();
+  } catch (err: any) {
+    pollStatus.last_error = `verified refresh: ${err?.message || err}`;
+  }
+}
+
+/**
+ * Every ~30m: delete expired channel teasers + tip rows.
+ * Batched (40 × 3 max per tick) so many channels stay cheap.
+ */
+export async function sweepExpiredChannelTips(token?: string) {
+  const tok = token || botToken();
+  let swept = 0;
+  let errors = 0;
+  for (let b = 0; b < TIP_SWEEP_MAX_BATCHES; b++) {
+    let rows: Array<{ chat_id: number; message_id: number }> = [];
+    try {
+      rows = await db.listExpiredTips(TIP_SWEEP_BATCH);
+    } catch (err: any) {
+      console.warn("tip sweep list failed", err?.message || err);
+      break;
+    }
+    if (!rows.length) break;
+    for (const row of rows) {
+      try {
+        await tg.deleteMessage(tok, row.chat_id, row.message_id);
+      } catch {
+        /* already deleted / no rights — still drop store */
+      }
+      try {
+        await db.deleteTipRow(row.chat_id, row.message_id);
+        await forgetTip(row.chat_id, row.message_id);
+        swept += 1;
+      } catch (err: any) {
+        errors += 1;
+        console.warn("tip sweep row failed", err?.message || err);
+      }
+    }
+    if (rows.length < TIP_SWEEP_BATCH) break;
+  }
+  pollStatus.last_tip_sweep = new Date().toISOString();
+  if (swept) pollStatus.tips_swept = Number(pollStatus.tips_swept || 0) + swept;
+  if (errors) pollStatus.tip_sweep_errors = Number(pollStatus.tip_sweep_errors || 0) + errors;
+  return { swept, errors };
+}
+
+function startSlowSyncLoop() {
+  if (slowSyncTimer) return;
+  slowSyncTimer = setInterval(() => {
+    void runSlowSync(true);
+  }, PLAN_SYNC_MS);
+  slowSyncTimer.unref?.();
+}
+
+function stopSlowSyncLoop() {
+  if (slowSyncTimer) clearInterval(slowSyncTimer);
+  slowSyncTimer = null;
+}
+
+function startTipSweepLoop() {
+  if (tipSweepTimer) return;
+  // First pass shortly after boot, then every 30 minutes
+  setTimeout(() => {
+    void sweepExpiredChannelTips().catch((e) =>
+      console.warn("tip sweep", e?.message || e)
+    );
+  }, 45_000).unref?.();
+  tipSweepTimer = setInterval(() => {
+    void sweepExpiredChannelTips().catch((e) =>
+      console.warn("tip sweep", e?.message || e)
+    );
+  }, TIP_SWEEP_MS);
+  tipSweepTimer.unref?.();
+}
+
+function stopTipSweepLoop() {
+  if (tipSweepTimer) clearInterval(tipSweepTimer);
+  tipSweepTimer = null;
+}
+
+async function publishClean(
+  token: string,
+  item: any,
+  built: { post: string; photoFileId: string | null }
+) {
+  // Public: scenario sticker + Open button (never full tip text).
+  // Ephemeral: exact admin text + photo file_id after tap.
+  const fullTip = built.post;
+  const labelSrc = fullTip || (built.photoFileId ? "photo" : "");
+  const chatId = Number(item.chat_id);
+  const tipKb = await tipRevealKeyboard(labelSrc, null, chatId);
+
+  const { scenario, fileId } = await resolveTipStickerFileId(token, fullTip);
+  pollStatus.last_tip_scenario = scenario;
+
+  let sent: any;
+  if (fileId) {
+    sent = await tg.sendSticker(token, item.chat_id, fileId, {
+      protect_content: true,
+      reply_markup: tipKb,
+    });
+  } else {
+    // Fallback if sticker set unavailable
+    const teaser = await buildTipTeaserHtml(fullTip, chatId);
+    sent = await tg.sendMessage(token, item.chat_id, teaser, {
+      parse_mode: "HTML",
+      protect_content: true,
+      reply_markup: tipKb,
+    });
+    pollStatus.last_error = "tip sticker missing — used text teaser fallback";
+  }
+
+  const mid = Number(sent?.message_id || 0);
+  if (mid) {
+    await storeTip(chatId, mid, fullTip, built.photoFileId);
+    try {
+      await tg.editMessageReplyMarkup(
+        token,
+        chatId,
+        mid,
+        await tipRevealKeyboard(labelSrc, mid, chatId)
+      );
+    } catch (editErr: any) {
+      console.warn("tip keyboard mid-bind failed", editErr?.message || editErr);
+    }
+  }
+
+  try {
+    await tg.deleteMessage(token, item.chat_id, Number(item.message_id));
+    pollStatus.deleted = Number(pollStatus.deleted || 0) + 1;
+  } catch (delExc: any) {
+    pollStatus.last_error = `posted ok, delete failed: ${delExc?.message || delExc}`;
+  }
+  pollStatus.echoed = Number(pollStatus.echoed || 0) + 1;
+}
+
+export async function handleUpdate(token: string, update: any) {
+  pollStatus.updates_seen = Number(pollStatus.updates_seen || 0) + 1;
+  pollStatus.echo_enabled = echoEnabled();
+  const id = getBotId()!;
+  const username = getBotUsername();
+
+  if (update.callback_query) {
+    await botFlow.handleCallback(token, update.callback_query, username);
+    return;
+  }
+
+  if (update.my_chat_member) {
+    const result = await botFlow.handleMyChatMember(token, update, id);
+    if (result?.action === "allowed") {
+      pollStatus.allowed_joins = Number(pollStatus.allowed_joins || 0) + 1;
+      verifiedCache = null;
+    } else if (result?.action === "left_unauthorized") {
+      pollStatus.left_unauthorized = Number(pollStatus.left_unauthorized || 0) + 1;
+      if (result.leave_error) pollStatus.last_error = `leave failed: ${result.leave_error}`;
+    }
+    return;
+  }
+
+  if (update.chat_member) {
+    const result = await botFlow.handleChatMember(token, update, id);
+    if (result?.action === "joined") {
+      pollStatus.audience_joins = Number(pollStatus.audience_joins || 0) + 1;
+    } else if (result?.action === "left") {
+      pollStatus.audience_leaves = Number(pollStatus.audience_leaves || 0) + 1;
+    }
+    return;
+  }
+
+  const msg = update.message;
+  if (msg && msg.chat?.type === "private") {
+    await botFlow.handlePrivateMessage(token, msg, username);
+    return;
+  }
+
+  const item = tg.normalizeUpdate(update);
+  if (!item) return;
+
+  // Albums skipped (multi-message).
+  if (item.chat_type === "channel" && item.media_group_id) {
+    const verifiedIds = await verifiedChannelIds();
+    if (verifiedIds.has(Number(item.chat_id))) {
+      pollStatus.ignored_media = Number(pollStatus.ignored_media || 0) + 1;
+    }
+    return;
+  }
+
+  if (!(item.text || "").trim() && !item.has_photo) return;
+
+  const verifiedIds = await verifiedChannelIds();
+  const consider = shouldConsider(item, id, verifiedIds);
+  if (consider !== true) {
+    if (item.chat_type === "channel") {
+      pollStatus.last_skip = consider;
+      console.warn("echo skip", consider, "chat", item.chat_id, "mid", item.message_id);
+    }
+    return;
+  }
+
+  const t0 = Date.now();
+  const built = buildEchoPayload(item);
+  if ("skip" in built) {
+    pollStatus.last_error = `echo skipped: ${built.reason}`;
+    pollStatus.last_echo_ms = Date.now() - t0;
+    return;
+  }
+
+  await publishClean(token, item, built);
+  pollStatus.last_echo_ms = Date.now() - t0;
+}
+
+async function bootBot() {
+  await db.initDb();
+  const token = botToken();
+  const me = await tg.getMe(token);
+  setBotIdentity(Number(me.id), me.username || "Tg_Protection_agent", me.first_name || "TG Protection");
+  await botFlow.registerBotCommands(token);
+  // Master settings (30s cache). Demo keeps AI off unless flag enabled.
+  try {
+    const settings = await db.getAppSettings(true);
+    pollStatus.ai_enabled = Boolean(settings.feature_ai_rewrite);
+  } catch {
+    pollStatus.ai_enabled = false;
+  }
+  try {
+    const stickers = await loadTipStickerFileIds(token, true);
+    pollStatus.tip_stickers = Object.keys(stickers).length;
+  } catch (err: any) {
+    pollStatus.tip_stickers = 0;
+    console.warn("tip sticker pack warm failed", err?.message || err);
+  }
+  pollStatus.ai_model = null;
+  pollStatus.ai_reasoning = null;
+  pollStatus.ai_rag = false;
+  pollStatus.ai_moderation = false;
+  try {
+    const n = await db.sweepExpiredPlans();
+    pollStatus.last_expiry_sweep = new Date().toISOString();
+    pollStatus.expired_marked = n;
+    lastSlowSyncAt = Date.now();
+  } catch {
+    /* optional */
+  }
+  try {
+    verifiedCache = null;
+    await verifiedChannelIds();
+  } catch {
+    pollStatus.verified_channels = 0;
+  }
+  try {
+    const pay = await db.getPaymentSettings(true);
+    await warmPaymentQr(pay.trc20_address);
+  } catch {
+    /* optional */
+  }
+  return token;
+}
+
+async function pollLoop(signal: AbortSignal) {
+  let offset: number | undefined;
+  let token = "";
+  pollStatus.running = true;
+  pollStatus.mode = "polling";
+  pollStatus.last_error = null;
+
+  // Boot must retry — transient "fetch failed" used to leave API up but poller dead
+  while (!signal.aborted) {
+    try {
+      token = await bootBot();
+      await tg.deleteWebhook(token, false);
+      pollStatus.last_error = null;
+      break;
+    } catch (exc: any) {
+      pollStatus.last_error = `boot: ${exc?.message || exc}`;
+      console.warn("poller boot failed, retry in 3s", pollStatus.last_error);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+  if (signal.aborted || !token) {
+    pollStatus.running = false;
+    return;
+  }
+
+  while (!signal.aborted) {
+    try {
+      token = botToken();
+      const updates = await tg.getUpdates(token, offset, 25);
+      for (const update of updates) {
+        offset = Number(update.update_id) + 1;
+      }
+      // Tip clicks first / parallel — never wait behind channel echo (query timeout)
+      const callbacks = updates.filter((u: any) => u.callback_query);
+      const rest = updates.filter((u: any) => !u.callback_query);
+      await mapPool(callbacks, 8, (u) => handleUpdate(token, u));
+      for (const update of rest) {
+        await handleUpdate(token, update);
+      }
+      pollStatus.last_error = null;
+    } catch (exc: any) {
+      if (signal.aborted) break;
+      pollStatus.last_error = String(exc?.message || exc);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+  pollStatus.running = false;
+}
+
+/** Run async work with a concurrency cap. */
+async function mapPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  if (!items.length) return;
+  const n = Math.max(1, Math.min(limit, items.length));
+  let i = 0;
+  const workers = Array.from({ length: n }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+}
+
+async function webhookBoot() {
+  pollStatus.mode = "webhook";
+  pollStatus.running = true;
+  pollStatus.last_error = null;
+  try {
+    const token = await bootBot();
+    const url = env("WEBHOOK_URL");
+    if (!url.startsWith("https://")) {
+      throw new Error("WEBHOOK_URL must be https://… (set domain + SSL first)");
+    }
+    const secret = env("WEBHOOK_SECRET") || undefined;
+    await tg.setWebhook(token, url, secret);
+    const info = await tg.getWebhookInfo(token);
+    pollStatus.webhook_url = info.url;
+    pollStatus.webhook_pending = info.pending_update_count;
+  } catch (exc: any) {
+    pollStatus.last_error = String(exc?.message || exc);
+    pollStatus.running = false;
+  }
+}
+
+export async function startTelegram() {
+  const mode = telegramMode();
+  pollStatus.mode = mode;
+  startSlowSyncLoop();
+  startTipSweepLoop();
+  if (mode === "webhook") {
+    await webhookBoot();
+    return;
+  }
+  pollAbort = new AbortController();
+  void pollLoop(pollAbort.signal);
+}
+
+export function stopTelegram() {
+  stopSlowSyncLoop();
+  stopTipSweepLoop();
+  pollAbort?.abort();
+  pollAbort = null;
+  pollStatus.running = false;
+}

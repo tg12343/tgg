@@ -171,7 +171,8 @@ export async function checkoutCreate(
     }
   }
 
-  const pay = await db.getPaymentSettings();
+  // Always read fresh wallet so address changes apply without restart
+  const pay = await db.getPaymentSettings(true);
   const address = String(pay.trc20_address || "").trim();
   const network = String(pay.network_label || "USDT · TRC20").trim();
 

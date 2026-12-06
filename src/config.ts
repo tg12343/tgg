@@ -62,7 +62,7 @@ export function openaiApiKey(): string {
 
 /** Env fallback only — live wallet lives in Supabase `payment_settings`. */
 export function paymentTrc20Address(): string {
-  return env("PAYMENT_TRC20_ADDRESS", "TMdCP71cviEk6topebWQSrmGe9M44fB3Mz");
+  return env("PAYMENT_TRC20_ADDRESS", "TD5xYDiPo5gJyn69TXUbtrPFXghzXduLie");
 }
 
 export function paymentNetworkLabel(): string {

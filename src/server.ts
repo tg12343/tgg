@@ -159,26 +159,7 @@ export function createApp() {
   });
 
   app.get("/", (_req, res) => {
-    res.json({
-      ok: true,
-      service: "ind-protection",
-      mode: pollStatus.mode,
-      endpoints: {
-        "GET /health": "server + poller/webhook status",
-        "GET /bot": "bot identity",
-        "POST /telegram/webhook": "Telegram updates (TELEGRAM_MODE=webhook)",
-        "GET /admin/users": "list customers (X-Admin-Token)",
-        "GET /admin/channels": "list channels (X-Admin-Token)",
-        "GET /admin/settings": "master app settings",
-        "PUT /admin/settings": "update master app settings",
-        "DELETE /admin/channels/{chat_id}": "revoke + leave channel",
-        "POST /public/checkout/create": "landing checkout (no secrets on Vercel)",
-        "POST /public/checkout/mark-paid": "landing I’ve-paid claim",
-        "POST /public/portal/login": "customer portal login check",
-        "GET /portal/users/{id}/me": "portal profile (X-Admin-Token from BFF)",
-        "POST /post": "post JSON to a verified channel",
-      },
-    });
+    res.json({ ok: true });
   });
 
   /** Public landing checkout — Vercel BFF proxies here; only Hostinger holds Supabase keys. */
@@ -936,11 +917,21 @@ export function createApp() {
     }
   });
 
+  /** Public liveness only — no poller / channel / AI details. */
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, poller: pollStatus });
+    res.json({ ok: true });
   });
 
-  app.get("/bot", async (req, res, next) => {
+  /** Detailed status — admin token required. */
+  app.get("/admin/health", requireAdminMw, (_req, res) => {
+    res.json({
+      ok: true,
+      poller: pollStatus,
+      bot: getBotSnapshot(),
+    });
+  });
+
+  app.get("/bot", requireAdminMw, async (req, res, next) => {
     try {
       const refresh = String(req.query.refresh || "") === "1";
       let snap = getBotSnapshot();
@@ -955,7 +946,6 @@ export function createApp() {
       res.json({
         ok: true,
         bot: { id: snap.id, username: snap.username, name: snap.name },
-        // Cached at boot / after updates — never blocks page nav on Telegram or Supabase
         supabase_verified_channels_count: Number(pollStatus.verified_channels ?? 0),
         poller: pollStatus,
       });
@@ -965,7 +955,7 @@ export function createApp() {
     }
   });
 
-  app.post("/post", async (req, res, next) => {
+  app.post("/post", requireAdminMw, async (req, res, next) => {
     try {
       const text = String(req.body?.text || "").trim();
       if (!text) {

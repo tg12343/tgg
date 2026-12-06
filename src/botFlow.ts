@@ -538,29 +538,64 @@ async function handleTipView(
   const t0 = Date.now();
 
   const stored = chatId && messageId ? await getTip(chatId, messageId) : null;
-  const tipText = String(stored?.text || "").trim();
+  const tipText = String(stored?.text || "");
+  const entities = Array.isArray(stored?.entities) && stored!.entities!.length ? stored!.entities! : null;
+  const html = String(stored?.html || "").trim() || null;
   const photoId = String(stored?.photoFileId || "").trim();
-  if (!tipText && !photoId) {
+  if (!tipText.trim() && !photoId) {
     await ack("Tip expired — ask admin to repost", true);
     return;
   }
 
-  const body = tipText;
   const ephCallback = { callback_query_id: callbackId };
 
-  try {
+  const sendFormatted = async (toChat: string | number | null) => {
     if (photoId) {
-      await tg.sendPhoto(token, null, photoId, {
-        caption: body ? body.slice(0, 1024) : undefined,
+      const captionEntities =
+        tipText && entities
+          ? entities.filter((e) => Number(e.offset) + Number(e.length) <= Math.min(tipText.length, 1024))
+          : null;
+      const caption = tipText
+        ? captionEntities
+          ? tipText.slice(0, 1024)
+          : html
+            ? html.slice(0, 1024)
+            : tipText.slice(0, 1024)
+        : undefined;
+      await tg.sendPhoto(token, toChat, photoId, {
+        caption,
+        caption_entities: captionEntities || undefined,
+        parse_mode: !captionEntities && html ? "HTML" : undefined,
         protect_content: true,
-        ephemeral_message_parameters: ephCallback,
+        ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
       });
-    } else {
-      await tg.sendMessage(token, null, body, {
-        protect_content: true,
-        ephemeral_message_parameters: ephCallback,
-      });
+      return;
     }
+    // Exact duplicate: pass original entities (bold / links / custom emoji)
+    if (entities) {
+      await tg.sendMessage(token, toChat, tipText, {
+        entities,
+        protect_content: true,
+        ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+      });
+      return;
+    }
+    if (html) {
+      await tg.sendMessage(token, toChat, html, {
+        parse_mode: "HTML",
+        protect_content: true,
+        ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+      });
+      return;
+    }
+    await tg.sendMessage(token, toChat, tipText, {
+      protect_content: true,
+      ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+    });
+  };
+
+  try {
+    await sendFormatted(null);
     await tg.answerCallbackQuery(token, callbackId).catch((err) =>
       console.warn("tip:view ack after ephemeral failed", err?.message || err)
     );
@@ -570,14 +605,7 @@ async function handleTipView(
   }
 
   try {
-    if (photoId) {
-      await tg.sendPhoto(token, telegramId, photoId, {
-        caption: body ? body.slice(0, 1024) : undefined,
-        protect_content: true,
-      });
-    } else {
-      await tg.sendMessage(token, telegramId, body, { protect_content: true });
-    }
+    await sendFormatted(telegramId);
     await ack("Opened in private chat");
     console.warn("tip:view dm fallback ok", { user: telegramId, ms: Date.now() - t0 });
   } catch (dmErr: any) {

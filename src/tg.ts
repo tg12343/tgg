@@ -45,6 +45,8 @@ export async function sendMessage(
   opts: {
     reply_markup?: unknown;
     parse_mode?: string;
+    /** Exact Telegram formatting — preferred over parse_mode when present. */
+    entities?: unknown[];
     protect_content?: boolean;
     /** Private-to-one-user reply (Bot API ephemeral). chat_id optional when answering a callback. */
     ephemeral_message_parameters?: {
@@ -54,7 +56,7 @@ export async function sendMessage(
     };
   } = {}
 ) {
-  const t = text.trim();
+  const t = opts.entities?.length ? text : text.trim();
   if (!t) throw new Error("text is empty");
   const payload: Record<string, unknown> = {
     text: t,
@@ -63,7 +65,9 @@ export async function sendMessage(
   // chat_id optional for ephemeral callback replies
   if (chatId != null && chatId !== "") payload.chat_id = chatId;
   if (opts.reply_markup) payload.reply_markup = opts.reply_markup;
-  if (opts.parse_mode) payload.parse_mode = opts.parse_mode;
+  // entities and parse_mode are mutually exclusive — entities win (exact bold/emoji)
+  if (opts.entities?.length) payload.entities = opts.entities;
+  else if (opts.parse_mode) payload.parse_mode = opts.parse_mode;
   if (opts.protect_content) payload.protect_content = true;
   if (opts.ephemeral_message_parameters) {
     payload.ephemeral_message_parameters = opts.ephemeral_message_parameters;
@@ -180,6 +184,7 @@ export async function sendPhoto(
     caption?: string;
     reply_markup?: unknown;
     parse_mode?: string;
+    caption_entities?: unknown[];
     protect_content?: boolean;
     ephemeral_message_parameters?: {
       callback_query_id?: string;
@@ -192,7 +197,8 @@ export async function sendPhoto(
   if (chatId != null && chatId !== "") payload.chat_id = chatId;
   if (opts.caption) payload.caption = opts.caption;
   if (opts.reply_markup) payload.reply_markup = opts.reply_markup;
-  if (opts.parse_mode) payload.parse_mode = opts.parse_mode;
+  if (opts.caption_entities?.length) payload.caption_entities = opts.caption_entities;
+  else if (opts.parse_mode) payload.parse_mode = opts.parse_mode;
   if (opts.protect_content) payload.protect_content = true;
   if (opts.ephemeral_message_parameters) {
     payload.ephemeral_message_parameters = opts.ephemeral_message_parameters;
@@ -416,6 +422,12 @@ export function normalizeUpdate(update: any) {
     is_animation: Boolean(msg.animation),
     /** Inline / reply keyboards — copyMessage does not keep these unless re-attached. */
     reply_markup: msg.reply_markup || null,
+    /** Formatting (bold/italic/links/custom emoji) — UTF-16 offsets. */
+    entities: Array.isArray(msg.entities)
+      ? msg.entities
+      : Array.isArray(msg.caption_entities)
+        ? msg.caption_entities
+        : null,
     has_protect_content: Boolean(msg.has_protected_content),
     media_group_id: msg.media_group_id ? String(msg.media_group_id) : null,
     date: msg.date,

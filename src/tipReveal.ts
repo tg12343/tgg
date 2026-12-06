@@ -7,13 +7,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as db from "./db.js";
+import { entitiesToHtml, type TgEntity } from "./telegramHtml.js";
 
 export type TipPayload = {
+  /** Plain UTF-16 text (same as Telegram message text). */
   text: string;
+  /** Original MessageEntity list — exact bold/italic/links/custom emoji on reveal. */
+  entities?: TgEntity[] | null;
+  /** HTML fallback when entities missing (e.g. loaded from DB). */
+  html?: string | null;
   /** Telegram file_id — best temp storage; no Supabase/base64 blob. */
   photoFileId?: string | null;
   at: number;
 };
+
+const TIP_DB_PREFIX = "tgp1:";
 
 const TIP_MAX = 2000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,22 +90,57 @@ async function memSet(chatId: number, messageId: number, payload: TipPayload) {
   writeDisk(mem);
 }
 
+function encodeTipForDb(payload: TipPayload): string {
+  const entities = Array.isArray(payload.entities) ? payload.entities : [];
+  if (!entities.length && !payload.html) return payload.text || "";
+  return (
+    TIP_DB_PREFIX +
+    JSON.stringify({
+      text: payload.text || "",
+      entities,
+      html: payload.html || entitiesToHtml(payload.text || "", entities),
+    })
+  );
+}
+
+function decodeTipFromDb(raw: string): Pick<TipPayload, "text" | "entities" | "html"> {
+  const s = String(raw || "");
+  if (s.startsWith(TIP_DB_PREFIX)) {
+    try {
+      const parsed = JSON.parse(s.slice(TIP_DB_PREFIX.length));
+      return {
+        text: String(parsed?.text || ""),
+        entities: Array.isArray(parsed?.entities) ? parsed.entities : null,
+        html: typeof parsed?.html === "string" ? parsed.html : null,
+      };
+    } catch {
+      /* fall through */
+    }
+  }
+  return { text: s, entities: null, html: null };
+}
+
 export async function storeTip(
   chatId: number,
   messageId: number,
   text: string,
-  photoFileId?: string | null
+  photoFileId?: string | null,
+  entities?: TgEntity[] | null
 ): Promise<void> {
-  const t = (text || "").trim();
-  if ((!t && !photoFileId) || !messageId) return;
+  const t = text || "";
+  if ((!t.trim() && !photoFileId) || !messageId) return;
+  const ents = Array.isArray(entities) && entities.length ? entities : null;
+  const html = ents ? entitiesToHtml(t, ents) : null;
   const payload: TipPayload = {
     text: t,
+    entities: ents,
+    html,
     photoFileId: photoFileId || null,
     at: Date.now(),
   };
   await memSet(chatId, messageId, payload);
   try {
-    await db.upsertTip(chatId, messageId, t, photoFileId || null);
+    await db.upsertTip(chatId, messageId, encodeTipForDb(payload), photoFileId || null);
   } catch (err) {
     console.warn("tip supabase upsert failed (disk/mem kept)", (err as any)?.message || err);
   }
@@ -120,8 +163,11 @@ export async function getTip(chatId: number, messageId: number): Promise<TipPayl
   try {
     const row = await db.getTipRow(chatId, messageId);
     if (row) {
+      const decoded = decodeTipFromDb(String(row.tip_text || ""));
       const payload: TipPayload = {
-        text: String(row.tip_text || ""),
+        text: decoded.text,
+        entities: decoded.entities,
+        html: decoded.html,
         photoFileId: row.photo_file_id || null,
         at: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
       };

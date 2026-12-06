@@ -107,16 +107,17 @@ function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string
 }
 
 type EchoBuild =
-  | { post: string; photoFileId: string | null }
+  | { post: string; photoFileId: string | null; entities: any[] | null }
   | { skip: true; reason: string };
 
-/** Exact admin tip text for ephemeral reveal — no rewrite. */
+/** Exact admin tip text + entities for ephemeral reveal — no rewrite. */
 function buildEchoPayload(item: any): EchoBuild {
-  const raw = (item.text || "").trim();
+  const raw = item.text || "";
   const photoFileId = item.photo_file_id ? String(item.photo_file_id) : null;
-  if (!raw && !photoFileId) return { skip: true, reason: "empty" };
+  if (!String(raw).trim() && !photoFileId) return { skip: true, reason: "empty" };
   pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
-  return { post: raw, photoFileId };
+  const entities = Array.isArray(item.entities) && item.entities.length ? item.entities : null;
+  return { post: raw, photoFileId, entities };
 }
 
 /** Debounce album parts until Telegram finishes sending the media group. */
@@ -325,7 +326,7 @@ function stopTipSweepLoop() {
 async function publishClean(
   token: string,
   item: any,
-  built: { post: string; photoFileId: string | null }
+  built: { post: string; photoFileId: string | null; entities: any[] | null }
 ) {
   const fullTip = built.post;
   const labelSrc = fullTip || (built.photoFileId ? "photo" : "");
@@ -357,7 +358,7 @@ async function publishClean(
   const mid = Number(sent?.message_id || 0);
   if (mid) {
     rememberCloneSkip(chatId, mid);
-    await storeTip(chatId, mid, fullTip, built.photoFileId);
+    await storeTip(chatId, mid, fullTip, built.photoFileId, built.entities);
     try {
       await tg.editMessageReplyMarkup(
         token,

@@ -520,8 +520,35 @@ export async function handleCallback(
   await showWebsiteHome(token, telegramId, botUsername, user.first_name);
 }
 
+/** Private tip view auto-closes after this many ms. */
+const EPHEMERAL_TIP_TTL_MS = 30_000;
+
+function scheduleEphemeralClose(
+  token: string,
+  chatId: number,
+  receiverUserId: number,
+  ephemeralMessageId: number
+) {
+  const t = setTimeout(() => {
+    void tg
+      .deleteEphemeralMessage(token, chatId, receiverUserId, ephemeralMessageId)
+      .catch((err: any) => console.warn("ephemeral auto-close failed", err?.message || err));
+  }, EPHEMERAL_TIP_TTL_MS);
+  t.unref?.();
+}
+
+function scheduleDmClose(token: string, chatId: number, messageId: number) {
+  const t = setTimeout(() => {
+    void tg
+      .deleteMessage(token, chatId, messageId)
+      .catch((err: any) => console.warn("tip dm auto-close failed", err?.message || err));
+  }, EPHEMERAL_TIP_TTL_MS);
+  t.unref?.();
+}
+
 /**
  * Tip reveal — callback_query_id ephemeral, then ack (clears Desktop Loading…).
+ * Auto-closes the private tip after 30s.
  */
 async function handleTipView(
   token: string,
@@ -562,40 +589,42 @@ async function handleTipView(
             ? html.slice(0, 1024)
             : tipText.slice(0, 1024)
         : undefined;
-      await tg.sendPhoto(token, toChat, photoId, {
+      return tg.sendPhoto(token, toChat, photoId, {
         caption,
         caption_entities: captionEntities || undefined,
         parse_mode: !captionEntities && html ? "HTML" : undefined,
         protect_content: true,
         ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
       });
-      return;
     }
     // Exact duplicate: pass original entities (bold / links / custom emoji)
     if (entities) {
-      await tg.sendMessage(token, toChat, tipText, {
+      return tg.sendMessage(token, toChat, tipText, {
         entities,
         protect_content: true,
         ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
       });
-      return;
     }
     if (html) {
-      await tg.sendMessage(token, toChat, html, {
+      return tg.sendMessage(token, toChat, html, {
         parse_mode: "HTML",
         protect_content: true,
         ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
       });
-      return;
     }
-    await tg.sendMessage(token, toChat, tipText, {
+    return tg.sendMessage(token, toChat, tipText, {
       protect_content: true,
       ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
     });
   };
 
   try {
-    await sendFormatted(null);
+    const sent = await sendFormatted(null);
+    const ephId = Number(sent?.ephemeral_message_id || 0);
+    const receiverId = Number(sent?.receiver_user?.id || telegramId);
+    if (chatId && ephId && receiverId) {
+      scheduleEphemeralClose(token, chatId, receiverId, ephId);
+    }
     await tg.answerCallbackQuery(token, callbackId).catch((err) =>
       console.warn("tip:view ack after ephemeral failed", err?.message || err)
     );
@@ -605,8 +634,10 @@ async function handleTipView(
   }
 
   try {
-    await sendFormatted(telegramId);
-    await ack("Opened in private chat");
+    const sent = await sendFormatted(telegramId);
+    const dmMid = Number(sent?.message_id || 0);
+    if (dmMid) scheduleDmClose(token, telegramId, dmMid);
+    await ack("Opened in private chat · closes in 30s");
     console.warn("tip:view dm fallback ok", { user: telegramId, ms: Date.now() - t0 });
   } catch (dmErr: any) {
     console.warn("tip DM fallback failed", dmErr?.message || dmErr);

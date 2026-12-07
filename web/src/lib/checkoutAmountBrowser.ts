@@ -12,11 +12,27 @@ export function makeUniqueUsdtAmountBrowser(baseDollars: number): string {
 }
 
 /**
- * Trust Wallet–style payment URI:
+ * Bare Tron wallet for Copy / paste into Send → Receiving Account.
+ * Strips tron: URI, query (?network=&token=&amount=), whitespace.
+ */
+export function bareTronAddress(raw: string): string {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  // tron:Txxx?...  or  Txxx?...
+  const q = s.indexOf("?");
+  if (q >= 0) s = s.slice(0, q);
+  s = s.replace(/^tron:/i, "").trim();
+  // Prefer canonical base58 address (T…)
+  const m = s.match(/T[1-9A-HJ-NP-Za-km-z]{33}/);
+  return m ? m[0] : s;
+}
+
+/**
+ * Trust Wallet–style payment URI (QR only — never put this in clipboard for Copy):
  * tron:{address}?network=tron&token={USDT_CONTRACT}&amount={usdt}
  */
 export function tronUsdtQrPayload(address: string, amountUsdt: string): string {
-  const addr = address.trim();
+  const addr = bareTronAddress(address);
   const amount = String(amountUsdt).trim();
   return `tron:${addr}?network=tron&token=${USDT_TRC20_CONTRACT}&amount=${amount}`;
 }

@@ -10,6 +10,7 @@ import {
   type PlanCode,
 } from "@/lib/brand";
 import {
+  bareTronAddress,
   makeUniqueUsdtAmountBrowser,
   tronUsdtQrPayload,
 } from "@/lib/checkoutAmountBrowser";
@@ -318,7 +319,8 @@ function PayStep({
   const [retryKey, setRetryKey] = useState(0);
 
   const payAmount = order?.amountUsdt || draft.expectedAmountUsdt;
-  const payAddress = order?.address || address;
+  /** Clipboard / display — never the QR URI query string. */
+  const payAddress = bareTronAddress(order?.address || address);
 
   // Instant QR — Trust Wallet URI with USDT contract + exact amount.
   useEffect(() => {
@@ -638,16 +640,19 @@ function PayStep({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[10px] font-semibold tracking-wide text-ink-faint uppercase">
-                    Address
+                    Address (paste into Send)
                   </p>
                   <p className="mt-0.5 break-all font-mono text-[12px] text-ink">{payAddress}</p>
+                  <p className="mt-1 text-[10px] text-ink-faint">
+                    Copy puts the wallet only — no network / token / amount params.
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => copy(payAddress, "address")}
+                  onClick={() => copy(bareTronAddress(payAddress), "address")}
                   className="shrink-0 rounded-full border border-line px-3 py-1.5 text-[12px] font-semibold"
                 >
-                  {copied === "address" ? "Copied" : "Copy"}
+                  {copied === "address" ? "Copied" : "Copy address"}
                 </button>
               </div>
             </div>

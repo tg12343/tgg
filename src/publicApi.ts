@@ -11,6 +11,17 @@ import { getBotUsername } from "./runtime.js";
 const HOUR = 60 * 60 * 1000;
 const USDT_TRC20_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 
+/** Bare T-address for copy/paste — strip tron: URI + ?query. */
+function bareTronAddress(raw: string): string {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  const q = s.indexOf("?");
+  if (q >= 0) s = s.slice(0, q);
+  s = s.replace(/^tron:/i, "").trim();
+  const m = s.match(/T[1-9A-HJ-NP-Za-km-z]{33}/);
+  return m ? m[0] : s;
+}
+
 type PlanCode = "1ch" | "3ch" | "5ch" | "10ch" | "custom";
 
 const FIXED_PLANS: Record<Exclude<PlanCode, "custom">, { amount: number; channels: number }> = {
@@ -53,7 +64,8 @@ function makeUniqueUsdtAmount(baseDollars: number): string {
 }
 
 function tronUsdtQrPayload(address: string, amountUsdt: string): string {
-  return `tron:${address.trim()}?network=tron&token=${USDT_TRC20_CONTRACT}&amount=${String(amountUsdt).trim()}`;
+  const addr = bareTronAddress(address);
+  return `tron:${addr}?network=tron&token=${USDT_TRC20_CONTRACT}&amount=${String(amountUsdt).trim()}`;
 }
 
 function validPreferred(raw: string | undefined, base: number): string | null {
@@ -173,7 +185,7 @@ export async function checkoutCreate(
 
   // Always read fresh wallet so address changes apply without restart
   const pay = await db.getPaymentSettings(true);
-  const address = String(pay.trc20_address || "").trim();
+  const address = bareTronAddress(String(pay.trc20_address || ""));
   const network = String(pay.network_label || "USDT · TRC20").trim();
 
   if (!address || !address.startsWith("T") || address.length < 30) {

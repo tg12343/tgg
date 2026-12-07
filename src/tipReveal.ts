@@ -9,8 +9,14 @@ import { fileURLToPath } from "node:url";
 import * as db from "./db.js";
 import { entitiesToHtml, type TgEntity } from "./telegramHtml.js";
 
+export type TipAlbumItem = {
+  type: "photo" | "video";
+  fileId: string;
+  caption?: string;
+};
+
 export type TipPayload = {
-  /** Plain UTF-16 text (same as Telegram message text). */
+  /** Plain UTF-16 text (same as Telegram message text / caption). */
   text: string;
   /** Original MessageEntity list — exact bold/italic/links/custom emoji on reveal. */
   entities?: TgEntity[] | null;
@@ -18,10 +24,16 @@ export type TipPayload = {
   html?: string | null;
   /** Telegram file_id — best temp storage; no Supabase/base64 blob. */
   photoFileId?: string | null;
+  videoFileId?: string | null;
+  voiceFileId?: string | null;
+  videoNoteFileId?: string | null;
+  animationFileId?: string | null;
+  album?: TipAlbumItem[] | null;
   at: number;
 };
 
 const TIP_DB_PREFIX = "tgp1:";
+const TIP_DB_PREFIX_V2 = "tgp2:";
 
 const TIP_MAX = 2000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -90,36 +102,102 @@ async function memSet(chatId: number, messageId: number, payload: TipPayload) {
   writeDisk(mem);
 }
 
+function hasMedia(p: TipPayload): boolean {
+  return Boolean(
+    p.photoFileId ||
+      p.videoFileId ||
+      p.voiceFileId ||
+      p.videoNoteFileId ||
+      p.animationFileId ||
+      (Array.isArray(p.album) && p.album.length)
+  );
+}
+
 function encodeTipForDb(payload: TipPayload): string {
   const entities = Array.isArray(payload.entities) ? payload.entities : [];
-  if (!entities.length && !payload.html) return payload.text || "";
+  const rich = hasMedia(payload) || entities.length || payload.html;
+  if (!rich) return payload.text || "";
   return (
-    TIP_DB_PREFIX +
+    TIP_DB_PREFIX_V2 +
     JSON.stringify({
       text: payload.text || "",
       entities,
-      html: payload.html || entitiesToHtml(payload.text || "", entities),
+      html: payload.html || (entities.length ? entitiesToHtml(payload.text || "", entities) : null),
+      photoFileId: payload.photoFileId || null,
+      videoFileId: payload.videoFileId || null,
+      voiceFileId: payload.voiceFileId || null,
+      videoNoteFileId: payload.videoNoteFileId || null,
+      animationFileId: payload.animationFileId || null,
+      album: payload.album || null,
     })
   );
 }
 
-function decodeTipFromDb(raw: string): Pick<TipPayload, "text" | "entities" | "html"> {
+function decodeTipFromDb(
+  raw: string,
+  photoFileId?: string | null
+): TipPayload {
   const s = String(raw || "");
-  if (s.startsWith(TIP_DB_PREFIX)) {
+  const at = Date.now();
+  if (s.startsWith(TIP_DB_PREFIX_V2) || s.startsWith(TIP_DB_PREFIX)) {
     try {
-      const parsed = JSON.parse(s.slice(TIP_DB_PREFIX.length));
+      const prefix = s.startsWith(TIP_DB_PREFIX_V2) ? TIP_DB_PREFIX_V2 : TIP_DB_PREFIX;
+      const parsed = JSON.parse(s.slice(prefix.length));
       return {
         text: String(parsed?.text || ""),
         entities: Array.isArray(parsed?.entities) ? parsed.entities : null,
         html: typeof parsed?.html === "string" ? parsed.html : null,
+        photoFileId: parsed?.photoFileId || photoFileId || null,
+        videoFileId: parsed?.videoFileId || null,
+        voiceFileId: parsed?.voiceFileId || null,
+        videoNoteFileId: parsed?.videoNoteFileId || null,
+        animationFileId: parsed?.animationFileId || null,
+        album: Array.isArray(parsed?.album) ? parsed.album : null,
+        at,
       };
     } catch {
       /* fall through */
     }
   }
-  return { text: s, entities: null, html: null };
+  return {
+    text: s,
+    entities: null,
+    html: null,
+    photoFileId: photoFileId || null,
+    at,
+  };
 }
 
+export async function storeTipPayload(
+  chatId: number,
+  messageId: number,
+  payloadIn: Omit<TipPayload, "at">
+): Promise<void> {
+  if (!messageId) return;
+  const ents = Array.isArray(payloadIn.entities) && payloadIn.entities.length ? payloadIn.entities : null;
+  const text = payloadIn.text || "";
+  const payload: TipPayload = {
+    ...payloadIn,
+    text,
+    entities: ents,
+    html: payloadIn.html || (ents ? entitiesToHtml(text, ents) : null),
+    at: Date.now(),
+  };
+  if (!text.trim() && !hasMedia(payload)) return;
+  await memSet(chatId, messageId, payload);
+  try {
+    await db.upsertTip(
+      chatId,
+      messageId,
+      encodeTipForDb(payload),
+      payload.photoFileId || payload.album?.[0]?.fileId || null
+    );
+  } catch (err) {
+    console.warn("tip supabase upsert failed (disk/mem kept)", (err as any)?.message || err);
+  }
+}
+
+/** @deprecated prefer storeTipPayload — kept for simple text/photo callers */
 export async function storeTip(
   chatId: number,
   messageId: number,
@@ -127,23 +205,11 @@ export async function storeTip(
   photoFileId?: string | null,
   entities?: TgEntity[] | null
 ): Promise<void> {
-  const t = text || "";
-  if ((!t.trim() && !photoFileId) || !messageId) return;
-  const ents = Array.isArray(entities) && entities.length ? entities : null;
-  const html = ents ? entitiesToHtml(t, ents) : null;
-  const payload: TipPayload = {
-    text: t,
-    entities: ents,
-    html,
+  await storeTipPayload(chatId, messageId, {
+    text,
     photoFileId: photoFileId || null,
-    at: Date.now(),
-  };
-  await memSet(chatId, messageId, payload);
-  try {
-    await db.upsertTip(chatId, messageId, encodeTipForDb(payload), photoFileId || null);
-  } catch (err) {
-    console.warn("tip supabase upsert failed (disk/mem kept)", (err as any)?.message || err);
-  }
+    entities: entities || null,
+  });
 }
 
 /** Drop one tip from RAM/disk after channel message delete. */
@@ -163,14 +229,8 @@ export async function getTip(chatId: number, messageId: number): Promise<TipPayl
   try {
     const row = await db.getTipRow(chatId, messageId);
     if (row) {
-      const decoded = decodeTipFromDb(String(row.tip_text || ""));
-      const payload: TipPayload = {
-        text: decoded.text,
-        entities: decoded.entities,
-        html: decoded.html,
-        photoFileId: row.photo_file_id || null,
-        at: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
-      };
+      const payload = decodeTipFromDb(String(row.tip_text || ""), row.photo_file_id || null);
+      payload.at = row.created_at ? new Date(row.created_at).getTime() : Date.now();
       await memSet(chatId, messageId, payload);
       return payload;
     }
@@ -240,6 +300,8 @@ function autoTipButtonLabel(text: string, prefix: string, fallback: string): str
   if (/\b(session|over|overs)\b/.test(t)) return `${p}  Session`;
   if (/\bdesert\b|\bgulf\b/.test(t)) return `${p}  Open match`;
   if (/\blotus|online\s*book|bonus\s+on|refill|wa\.link/.test(t)) return `${p}  Open update`;
+  if (/\bvoice\b/.test(t)) return `${p}  Voice`;
+  if (/\b(photo|album|gif|video)\b/.test(t)) return `${p}  Open`;
 
   const head = tipHeadline(text)
     .replace(/[🔥🏏🇮🇳🇦🇺🎯📌✅👀❤✍️™👑]+/g, "")

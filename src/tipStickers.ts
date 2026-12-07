@@ -72,6 +72,12 @@ export function pickTipScenario(text: string): TipScenario {
   const t = String(text || "").toLowerCase();
   if (!t.trim()) return "tip";
 
+  // Bare-media scenario hints from poller (no caption)
+  if (/^voice\s*note$/.test(t.trim())) return "voice_note";
+  if (/^gif\s*update$/.test(t.trim())) return "promo_update";
+  if (/^video\s*tip$/.test(t.trim())) return "live";
+  if (/^(photo\s*tip|album\s*tip)$/.test(t.trim())) return "tip";
+
   // Voice note / audio tip
   if (/\b(voice\s*note|audio\s*tip|voice\s*msg|vn\b|listen)\b/.test(t)) {
     return "voice_note";

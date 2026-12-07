@@ -569,62 +569,155 @@ async function handleTipView(
   const entities = Array.isArray(stored?.entities) && stored!.entities!.length ? stored!.entities! : null;
   const html = String(stored?.html || "").trim() || null;
   const photoId = String(stored?.photoFileId || "").trim();
-  if (!tipText.trim() && !photoId) {
+  const videoId = String(stored?.videoFileId || "").trim();
+  const voiceId = String(stored?.voiceFileId || "").trim();
+  const videoNoteId = String(stored?.videoNoteFileId || "").trim();
+  const animationId = String(stored?.animationFileId || "").trim();
+  const album = Array.isArray(stored?.album) ? stored!.album!.filter((a) => a?.fileId) : [];
+  const hasMedia = Boolean(
+    photoId || videoId || voiceId || videoNoteId || animationId || album.length
+  );
+  if (!tipText.trim() && !hasMedia) {
     await ack("Tip expired — ask admin to repost", true);
     return;
   }
 
   const ephCallback = { callback_query_id: callbackId };
 
+  const captionFor = (max = 1024) => {
+    if (!tipText) return { caption: undefined as string | undefined, caption_entities: undefined as any, parse_mode: undefined as string | undefined };
+    const captionEntities =
+      entities?.filter((e) => Number(e.offset) + Number(e.length) <= Math.min(tipText.length, max)) || null;
+    return {
+      caption: captionEntities ? tipText.slice(0, max) : html ? html.slice(0, max) : tipText.slice(0, max),
+      caption_entities: captionEntities || undefined,
+      parse_mode: !captionEntities && html ? "HTML" : undefined,
+    };
+  };
+
   const sendFormatted = async (toChat: string | number | null) => {
-    if (photoId) {
-      const captionEntities =
-        tipText && entities
-          ? entities.filter((e) => Number(e.offset) + Number(e.length) <= Math.min(tipText.length, 1024))
-          : null;
-      const caption = tipText
-        ? captionEntities
-          ? tipText.slice(0, 1024)
-          : html
-            ? html.slice(0, 1024)
-            : tipText.slice(0, 1024)
-        : undefined;
-      return tg.sendPhoto(token, toChat, photoId, {
-        caption,
-        caption_entities: captionEntities || undefined,
-        parse_mode: !captionEntities && html ? "HTML" : undefined,
+    const eph = toChat == null ? ephCallback : undefined;
+
+    if (album.length > 1) {
+      const media = album.slice(0, 10).map((item, i) => {
+        const entry: {
+          type: "photo" | "video";
+          media: string;
+          caption?: string;
+          parse_mode?: string;
+          caption_entities?: unknown[];
+        } = { type: item.type, media: item.fileId };
+        if (i === 0) {
+          const cap = captionFor();
+          if (cap.caption) {
+            entry.caption = cap.caption;
+            if (cap.caption_entities) entry.caption_entities = cap.caption_entities;
+            else if (cap.parse_mode) entry.parse_mode = cap.parse_mode;
+          } else if (item.caption) {
+            entry.caption = item.caption.slice(0, 1024);
+          }
+        }
+        return entry;
+      });
+      return tg.sendMediaGroup(token, toChat, media, {
         protect_content: true,
-        ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+        ephemeral_message_parameters: eph,
       });
     }
+
+    if (voiceId) {
+      const cap = captionFor();
+      return tg.sendVoice(token, toChat, voiceId, {
+        caption: cap.caption,
+        caption_entities: cap.caption_entities,
+        parse_mode: cap.parse_mode,
+        protect_content: true,
+        ephemeral_message_parameters: eph,
+      });
+    }
+    if (videoNoteId) {
+      return tg.sendVideoNote(token, toChat, videoNoteId, {
+        protect_content: true,
+        ephemeral_message_parameters: eph,
+      });
+    }
+    if (animationId) {
+      const cap = captionFor();
+      return tg.sendAnimation(token, toChat, animationId, {
+        caption: cap.caption,
+        caption_entities: cap.caption_entities,
+        parse_mode: cap.parse_mode,
+        protect_content: true,
+        ephemeral_message_parameters: eph,
+      });
+    }
+    if (videoId || (album.length === 1 && album[0].type === "video")) {
+      const id = videoId || album[0].fileId;
+      const cap = captionFor();
+      return tg.sendVideo(token, toChat, id, {
+        caption: cap.caption,
+        caption_entities: cap.caption_entities,
+        parse_mode: cap.parse_mode,
+        protect_content: true,
+        ephemeral_message_parameters: eph,
+      });
+    }
+    if (photoId || (album.length === 1 && album[0].type === "photo")) {
+      const id = photoId || album[0].fileId;
+      const cap = captionFor();
+      return tg.sendPhoto(token, toChat, id, {
+        caption: cap.caption,
+        caption_entities: cap.caption_entities,
+        parse_mode: cap.parse_mode,
+        protect_content: true,
+        ephemeral_message_parameters: eph,
+      });
+    }
+
     // Exact duplicate: pass original entities (bold / links / custom emoji)
     if (entities) {
       return tg.sendMessage(token, toChat, tipText, {
         entities,
         protect_content: true,
-        ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+        ephemeral_message_parameters: eph,
       });
     }
     if (html) {
       return tg.sendMessage(token, toChat, html, {
         parse_mode: "HTML",
         protect_content: true,
-        ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+        ephemeral_message_parameters: eph,
       });
     }
     return tg.sendMessage(token, toChat, tipText, {
       protect_content: true,
-      ephemeral_message_parameters: toChat == null ? ephCallback : undefined,
+      ephemeral_message_parameters: eph,
     });
+  };
+
+  const scheduleCloseFromSent = (sent: any, toChat: string | number | null) => {
+    if (toChat == null) {
+      const ephId = Number(sent?.ephemeral_message_id || 0);
+      const receiverId = Number(sent?.receiver_user?.id || telegramId);
+      if (chatId && ephId && receiverId) {
+        scheduleEphemeralClose(token, chatId, receiverId, ephId);
+      }
+      return;
+    }
+    if (Array.isArray(sent)) {
+      for (const m of sent) {
+        const mid = Number(m?.message_id || 0);
+        if (mid) scheduleDmClose(token, Number(toChat), mid);
+      }
+      return;
+    }
+    const dmMid = Number(sent?.message_id || 0);
+    if (dmMid) scheduleDmClose(token, Number(toChat), dmMid);
   };
 
   try {
     const sent = await sendFormatted(null);
-    const ephId = Number(sent?.ephemeral_message_id || 0);
-    const receiverId = Number(sent?.receiver_user?.id || telegramId);
-    if (chatId && ephId && receiverId) {
-      scheduleEphemeralClose(token, chatId, receiverId, ephId);
-    }
+    scheduleCloseFromSent(sent, null);
     await tg.answerCallbackQuery(token, callbackId).catch((err) =>
       console.warn("tip:view ack after ephemeral failed", err?.message || err)
     );
@@ -635,8 +728,7 @@ async function handleTipView(
 
   try {
     const sent = await sendFormatted(telegramId);
-    const dmMid = Number(sent?.message_id || 0);
-    if (dmMid) scheduleDmClose(token, telegramId, dmMid);
+    scheduleCloseFromSent(sent, telegramId);
     await ack("Opened in private chat · closes in 30s");
     console.warn("tip:view dm fallback ok", { user: telegramId, ms: Date.now() - t0 });
   } catch (dmErr: any) {

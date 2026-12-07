@@ -176,24 +176,22 @@ export async function deleteMessages(
   });
 }
 
-export async function sendPhoto(
-  token: string,
-  chatId: string | number | null | undefined,
-  photo: string,
-  opts: {
-    caption?: string;
-    reply_markup?: unknown;
-    parse_mode?: string;
-    caption_entities?: unknown[];
-    protect_content?: boolean;
-    ephemeral_message_parameters?: {
-      callback_query_id?: string;
-      receiver_user_id?: number;
-      replace_callback_query_message?: boolean;
-    };
-  } = {}
-) {
-  const payload: Record<string, unknown> = { photo };
+export type EphemeralOpts = {
+  callback_query_id?: string;
+  receiver_user_id?: number;
+  replace_callback_query_message?: boolean;
+};
+
+type MediaSendOpts = {
+  caption?: string;
+  reply_markup?: unknown;
+  parse_mode?: string;
+  caption_entities?: unknown[];
+  protect_content?: boolean;
+  ephemeral_message_parameters?: EphemeralOpts;
+};
+
+function applyMediaOpts(payload: Record<string, unknown>, chatId: string | number | null | undefined, opts: MediaSendOpts) {
   if (chatId != null && chatId !== "") payload.chat_id = chatId;
   if (opts.caption) payload.caption = opts.caption;
   if (opts.reply_markup) payload.reply_markup = opts.reply_markup;
@@ -203,7 +201,95 @@ export async function sendPhoto(
   if (opts.ephemeral_message_parameters) {
     payload.ephemeral_message_parameters = opts.ephemeral_message_parameters;
   }
+}
+
+export async function sendPhoto(
+  token: string,
+  chatId: string | number | null | undefined,
+  photo: string,
+  opts: MediaSendOpts = {}
+) {
+  const payload: Record<string, unknown> = { photo };
+  applyMediaOpts(payload, chatId, opts);
   return apiCall(token, "sendPhoto", payload);
+}
+
+export async function sendVideo(
+  token: string,
+  chatId: string | number | null | undefined,
+  video: string,
+  opts: MediaSendOpts = {}
+) {
+  const payload: Record<string, unknown> = { video };
+  applyMediaOpts(payload, chatId, opts);
+  return apiCall(token, "sendVideo", payload);
+}
+
+export async function sendAnimation(
+  token: string,
+  chatId: string | number | null | undefined,
+  animation: string,
+  opts: MediaSendOpts = {}
+) {
+  const payload: Record<string, unknown> = { animation };
+  applyMediaOpts(payload, chatId, opts);
+  return apiCall(token, "sendAnimation", payload);
+}
+
+export async function sendVoice(
+  token: string,
+  chatId: string | number | null | undefined,
+  voice: string,
+  opts: MediaSendOpts = {}
+) {
+  const payload: Record<string, unknown> = { voice };
+  applyMediaOpts(payload, chatId, opts);
+  return apiCall(token, "sendVoice", payload);
+}
+
+export async function sendVideoNote(
+  token: string,
+  chatId: string | number | null | undefined,
+  videoNote: string,
+  opts: {
+    protect_content?: boolean;
+    reply_markup?: unknown;
+    ephemeral_message_parameters?: EphemeralOpts;
+  } = {}
+) {
+  const payload: Record<string, unknown> = { video_note: videoNote };
+  if (chatId != null && chatId !== "") payload.chat_id = chatId;
+  if (opts.reply_markup) payload.reply_markup = opts.reply_markup;
+  if (opts.protect_content) payload.protect_content = true;
+  if (opts.ephemeral_message_parameters) {
+    payload.ephemeral_message_parameters = opts.ephemeral_message_parameters;
+  }
+  return apiCall(token, "sendVideoNote", payload);
+}
+
+export async function sendMediaGroup(
+  token: string,
+  chatId: string | number | null | undefined,
+  media: Array<{
+    type: "photo" | "video";
+    media: string;
+    caption?: string;
+    parse_mode?: string;
+    caption_entities?: unknown[];
+  }>,
+  opts: {
+    protect_content?: boolean;
+    ephemeral_message_parameters?: EphemeralOpts;
+  } = {}
+) {
+  if (!media.length) throw new Error("sendMediaGroup: empty media");
+  const payload: Record<string, unknown> = { media };
+  if (chatId != null && chatId !== "") payload.chat_id = chatId;
+  if (opts.protect_content) payload.protect_content = true;
+  if (opts.ephemeral_message_parameters) {
+    payload.ephemeral_message_parameters = opts.ephemeral_message_parameters;
+  }
+  return apiCall(token, "sendMediaGroup", payload);
 }
 
 /** Upload PNG once (or reuse Telegram file_id). Avoids slow remote QR URL fetch. */
@@ -390,10 +476,10 @@ export function normalizeUpdate(update: any) {
   const photoId = photoFileId(msg);
   const hasCaption = Boolean(caption.trim());
   const hasTextBody = Boolean(bodyText.trim());
-  const videoId =
-    msg.video?.file_id ||
-    (Array.isArray(msg.video?.thumb) ? null : msg.video?.file_id) ||
-    null;
+  const videoId = msg.video?.file_id ? String(msg.video.file_id) : null;
+  const voiceId = msg.voice?.file_id ? String(msg.voice.file_id) : null;
+  const videoNoteId = msg.video_note?.file_id ? String(msg.video_note.file_id) : null;
+  const animationId = msg.animation?.file_id ? String(msg.animation.file_id) : null;
   const viaBot = msg.via_bot || null;
   return {
     update_id: update.update_id,
@@ -414,12 +500,16 @@ export function normalizeUpdate(update: any) {
     has_text_body: hasTextBody,
     has_caption: hasCaption,
     photo_file_id: photoId,
+    video_file_id: videoId,
+    voice_file_id: voiceId,
+    video_note_file_id: videoNoteId,
+    animation_file_id: animationId,
     has_photo: Boolean(photoId),
-    has_video: Boolean(msg.video?.file_id || videoId),
-    is_voice: Boolean(msg.voice),
-    is_video_note: Boolean(msg.video_note),
+    has_video: Boolean(videoId),
+    is_voice: Boolean(voiceId),
+    is_video_note: Boolean(videoNoteId),
     is_sticker: Boolean(msg.sticker),
-    is_animation: Boolean(msg.animation),
+    is_animation: Boolean(animationId),
     /** Inline / reply keyboards — copyMessage does not keep these unless re-attached. */
     reply_markup: msg.reply_markup || null,
     /** Formatting (bold/italic/links/custom emoji) — UTF-16 offsets. */

@@ -12,8 +12,9 @@ import {
 import {
   buildTipTeaserHtml,
   forgetTip,
-  storeTip,
+  storeTipPayload,
   tipRevealKeyboard,
+  type TipAlbumItem,
 } from "./tipReveal.js";
 import { loadTipStickerFileIds, resolveTipStickerFileId } from "./tipStickers.js";
 import * as tg from "./tg.js";
@@ -77,8 +78,8 @@ function isCloneSkip(chatId: number, messageId: number): boolean {
 }
 
 /**
- * Tip-wrap text / captioned media → scenario sticker + Open button (protected).
- * Albums → protected copyMessages. Stickers / GIFs / voice / bare media left alone.
+ * Tip-wrap text + media (voice / GIF / photo / video / albums) → scenario sticker + Open.
+ * Human stickers left alone (not re-wrapped).
  */
 function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string | true {
   if (!echoEnabled()) return "echo_disabled";
@@ -90,41 +91,83 @@ function shouldConsider(item: any, id: number, verifiedIds: Set<number>): string
   if (isCloneSkip(Number(item.chat_id), Number(item.message_id))) return "clone_skip";
   if (item.from_is_bot || item.from_id === id || item.via_bot_id === id) return "from_bot";
 
-  // Albums handled separately (protected multi-copy)
+  // Albums → tip-wrap after debounce
   if (item.media_group_id) return true;
 
-  if (item.is_voice || item.is_video_note) return "leave_voice";
+  // Keep human sticker posts as-is
   if (item.is_sticker) return "leave_sticker";
-  if (item.is_animation) return "leave_gif";
-  if (item.has_photo && !item.has_caption && !item.has_text_body) return "leave_photo_only";
-  if (item.has_video && !item.has_caption && !item.has_text_body) return "leave_video_only";
 
   const text = (item.text || "").trim();
-  if (!text) return "empty";
+  const hasMedia =
+    item.has_photo ||
+    item.has_video ||
+    item.is_voice ||
+    item.is_video_note ||
+    item.is_animation;
+  if (!text && !hasMedia) return "empty";
   if (echoMarker() && text.includes(echoMarker())) return "own_stamp";
   if (item.message_id == null) return "empty";
   return true;
 }
 
 type EchoBuild =
-  | { post: string; photoFileId: string | null; entities: any[] | null }
+  | {
+      post: string;
+      scenarioHint: string;
+      photoFileId: string | null;
+      videoFileId: string | null;
+      voiceFileId: string | null;
+      videoNoteFileId: string | null;
+      animationFileId: string | null;
+      entities: any[] | null;
+    }
   | { skip: true; reason: string };
 
-/** Exact admin tip text + entities for ephemeral reveal — no rewrite. */
+/** Exact admin tip payload for ephemeral reveal — no rewrite. */
 function buildEchoPayload(item: any): EchoBuild {
   const raw = item.text || "";
   const photoFileId = item.photo_file_id ? String(item.photo_file_id) : null;
-  if (!String(raw).trim() && !photoFileId) return { skip: true, reason: "empty" };
+  const videoFileId = item.video_file_id ? String(item.video_file_id) : null;
+  const voiceFileId = item.voice_file_id ? String(item.voice_file_id) : null;
+  const videoNoteFileId = item.video_note_file_id ? String(item.video_note_file_id) : null;
+  const animationFileId = item.animation_file_id ? String(item.animation_file_id) : null;
+  const hasMedia = Boolean(
+    photoFileId || videoFileId || voiceFileId || videoNoteFileId || animationFileId
+  );
+  if (!String(raw).trim() && !hasMedia) return { skip: true, reason: "empty" };
   pollStatus.passthrough = Number(pollStatus.passthrough || 0) + 1;
   const entities = Array.isArray(item.entities) && item.entities.length ? item.entities : null;
-  return { post: raw, photoFileId, entities };
+  let scenarioHint = raw;
+  if (!String(raw).trim()) {
+    if (voiceFileId || videoNoteFileId) scenarioHint = "voice note";
+    else if (animationFileId) scenarioHint = "gif update";
+    else if (videoFileId) scenarioHint = "video tip";
+    else if (photoFileId) scenarioHint = "photo tip";
+  }
+  return {
+    post: raw,
+    scenarioHint,
+    photoFileId,
+    videoFileId,
+    voiceFileId,
+    videoNoteFileId,
+    animationFileId,
+    entities,
+  };
 }
 
 /** Debounce album parts until Telegram finishes sending the media group. */
 const ALBUM_WAIT_MS = 900;
+type AlbumPart = {
+  message_id: number;
+  photo_file_id?: string | null;
+  video_file_id?: string | null;
+  caption?: string;
+  entities?: any[] | null;
+};
 type AlbumBuf = {
   chatId: number;
-  ids: Set<number>;
+  parts: Map<number, AlbumPart>;
   timer: ReturnType<typeof setTimeout>;
   token: string;
 };
@@ -139,37 +182,87 @@ async function flushAlbum(key: string) {
   if (!buf) return;
   albumBuffers.delete(key);
   clearTimeout(buf.timer);
-  const ids = [...buf.ids].sort((a, b) => a - b);
+  const parts = [...buf.parts.values()].sort((a, b) => a.message_id - b.message_id);
+  const ids = parts.map((p) => p.message_id);
   if (!ids.length) return;
   for (const mid of ids) rememberCloneSkip(buf.chatId, mid);
   const t0 = Date.now();
-  try {
-    const copied = await tg.copyMessages(buf.token, buf.chatId, buf.chatId, ids, {
-      protect_content: true,
-    });
-    const newIds = Array.isArray(copied)
-      ? copied
-      : Array.isArray((copied as any)?.message_ids)
-        ? (copied as any).message_ids
-        : [];
-    for (const entry of newIds) {
-      const mid = Number(entry?.message_id ?? entry);
-      if (Number.isFinite(mid)) rememberCloneSkip(buf.chatId, mid);
+
+  const album: TipAlbumItem[] = [];
+  const captions: string[] = [];
+  for (const p of parts) {
+    if (p.photo_file_id) {
+      album.push({ type: "photo", fileId: p.photo_file_id, caption: p.caption || undefined });
+    } else if (p.video_file_id) {
+      album.push({ type: "video", fileId: p.video_file_id, caption: p.caption || undefined });
     }
-  } catch (err: any) {
-    pollStatus.last_error = `album clone: ${err?.message || err}`;
-    console.warn("album clone failed", key, err?.message || err);
+    if (p.caption?.trim()) captions.push(p.caption.trim());
+  }
+  if (!album.length) {
+    pollStatus.last_error = "album tip wrap: no media file ids";
     pollStatus.last_echo_ms = Date.now() - t0;
     return;
+  }
+
+  const post = captions.join("\n\n");
+  const scenarioHint = post || "album tip";
+  const labelSrc = post || "album";
+  const tipKb = await tipRevealKeyboard(labelSrc, null, buf.chatId);
+  const { scenario, fileId } = await resolveTipStickerFileId(buf.token, scenarioHint);
+  pollStatus.last_tip_scenario = scenario;
+
+  let sent: any;
+  try {
+    if (fileId) {
+      sent = await tg.sendSticker(buf.token, buf.chatId, fileId, {
+        protect_content: true,
+        reply_markup: tipKb,
+      });
+      pollStatus.tip_stickers = Number(pollStatus.tip_stickers || 0) + 1;
+    } else {
+      const teaser = await buildTipTeaserHtml(post, buf.chatId);
+      sent = await tg.sendMessage(buf.token, buf.chatId, teaser, {
+        parse_mode: "HTML",
+        protect_content: true,
+        reply_markup: tipKb,
+      });
+    }
+  } catch (err: any) {
+    pollStatus.last_error = `album tip wrap: ${err?.message || err}`;
+    console.warn("album tip wrap failed", key, err?.message || err);
+    pollStatus.last_echo_ms = Date.now() - t0;
+    return;
+  }
+
+  const mid = Number(sent?.message_id || 0);
+  if (mid) {
+    rememberCloneSkip(buf.chatId, mid);
+    await storeTipPayload(buf.chatId, mid, {
+      text: post,
+      album,
+      photoFileId: album.find((a) => a.type === "photo")?.fileId || null,
+      videoFileId: album.find((a) => a.type === "video")?.fileId || null,
+      entities: parts.find((p) => p.entities?.length)?.entities || null,
+    });
+    try {
+      await tg.editMessageReplyMarkup(
+        buf.token,
+        buf.chatId,
+        mid,
+        await tipRevealKeyboard(labelSrc, mid, buf.chatId)
+      );
+    } catch (editErr: any) {
+      console.warn("album tip keyboard mid-bind failed", editErr?.message || editErr);
+    }
   }
 
   try {
     await tg.deleteMessages(buf.token, buf.chatId, ids);
     pollStatus.deleted = Number(pollStatus.deleted || 0) + ids.length;
   } catch {
-    for (const mid of ids) {
+    for (const id of ids) {
       try {
-        await tg.deleteMessage(buf.token, buf.chatId, mid);
+        await tg.deleteMessage(buf.token, buf.chatId, id);
         pollStatus.deleted = Number(pollStatus.deleted || 0) + 1;
       } catch {
         /* already gone */
@@ -190,7 +283,7 @@ function queueAlbumPart(token: string, item: any) {
   if (!buf) {
     buf = {
       chatId,
-      ids: new Set<number>(),
+      parts: new Map(),
       token,
       timer: setTimeout(() => {
         void flushAlbum(key);
@@ -204,7 +297,13 @@ function queueAlbumPart(token: string, item: any) {
     }, ALBUM_WAIT_MS);
     buf.token = token;
   }
-  buf.ids.add(mid);
+  buf.parts.set(mid, {
+    message_id: mid,
+    photo_file_id: item.photo_file_id || null,
+    video_file_id: item.video_file_id || null,
+    caption: String(item.text || item.caption || ""),
+    entities: Array.isArray(item.entities) ? item.entities : null,
+  });
 }
 
 let verifiedCache: { at: number; ids: Set<number> } | null = null;
@@ -321,21 +420,31 @@ function stopTipSweepLoop() {
 
 /**
  * Public post: scenario sticker + Open tip button (protect_content).
- * Full tip text is stored and shown only after tap (ephemeral).
+ * Full tip / media payload stored — revealed only after tap (ephemeral).
  */
 async function publishClean(
   token: string,
   item: any,
-  built: { post: string; photoFileId: string | null; entities: any[] | null }
+  built: Exclude<EchoBuild, { skip: true }>
 ) {
   const fullTip = built.post;
-  const labelSrc = fullTip || (built.photoFileId ? "photo" : "");
+  const labelSrc =
+    fullTip ||
+    (built.voiceFileId || built.videoNoteFileId
+      ? "voice"
+      : built.animationFileId
+        ? "gif"
+        : built.videoFileId
+          ? "video"
+          : built.photoFileId
+            ? "photo"
+            : "");
   const chatId = Number(item.chat_id);
   const messageId = Number(item.message_id);
   rememberCloneSkip(chatId, messageId);
 
   const tipKb = await tipRevealKeyboard(labelSrc, null, chatId);
-  const { scenario, fileId } = await resolveTipStickerFileId(token, fullTip);
+  const { scenario, fileId } = await resolveTipStickerFileId(token, built.scenarioHint);
   pollStatus.last_tip_scenario = scenario;
 
   let sent: any;
@@ -346,7 +455,7 @@ async function publishClean(
     });
     pollStatus.tip_stickers = Number(pollStatus.tip_stickers || 0) + 1;
   } else {
-    const teaser = await buildTipTeaserHtml(fullTip, chatId);
+    const teaser = await buildTipTeaserHtml(fullTip || labelSrc, chatId);
     sent = await tg.sendMessage(token, chatId, teaser, {
       parse_mode: "HTML",
       protect_content: true,
@@ -358,7 +467,15 @@ async function publishClean(
   const mid = Number(sent?.message_id || 0);
   if (mid) {
     rememberCloneSkip(chatId, mid);
-    await storeTip(chatId, mid, fullTip, built.photoFileId, built.entities);
+    await storeTipPayload(chatId, mid, {
+      text: fullTip,
+      photoFileId: built.photoFileId,
+      videoFileId: built.videoFileId,
+      voiceFileId: built.voiceFileId,
+      videoNoteFileId: built.videoNoteFileId,
+      animationFileId: built.animationFileId,
+      entities: built.entities,
+    });
     try {
       await tg.editMessageReplyMarkup(
         token,
@@ -433,7 +550,7 @@ export async function handleUpdate(token: string, update: any) {
     return;
   }
 
-  // Media groups: protected album copy (no tip wrap)
+  // Media groups: tip-wrap after debounce (scenario sticker + Open)
   if (item.media_group_id) {
     queueAlbumPart(token, item);
     return;

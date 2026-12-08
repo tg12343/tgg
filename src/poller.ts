@@ -376,36 +376,56 @@ export async function sweepExpiredChannelTips(token?: string) {
       break;
     }
     if (!rows.length) break;
+
+    // Group by chat → one deleteMessages call per channel (faster than N deleteMessage).
+    const byChat = new Map<number, number[]>();
     for (const row of rows) {
-      let telegramGone = false;
+      const list = byChat.get(row.chat_id) || [];
+      list.push(row.message_id);
+      byChat.set(row.chat_id, list);
+    }
+
+    for (const [chatId, ids] of byChat) {
+      let batchOk = false;
       try {
-        await tg.deleteMessage(tok, row.chat_id, row.message_id);
-        telegramGone = true;
+        await tg.deleteMessages(tok, chatId, ids);
+        batchOk = true;
       } catch (err: any) {
-        if (tipAlreadyGoneError(err)) {
-          telegramGone = true;
-        } else {
-          // Keep channel_tips row so the next sweep retries Telegram delete.
-          deferred += 1;
-          errors += 1;
-          pollStatus.last_error = `tip sweep delete chat=${row.chat_id} mid=${row.message_id}: ${err?.message || err}`;
-          console.warn(
-            "tip sweep delete failed — keeping DB row for retry",
-            row.chat_id,
-            row.message_id,
-            err?.message || err
-          );
-          continue;
-        }
+        // Fall back per-message so one bad id doesn't block the rest.
+        console.warn(
+          "tip sweep batch delete failed — falling back",
+          chatId,
+          err?.message || err
+        );
       }
-      if (!telegramGone) continue;
-      try {
-        await db.deleteTipRow(row.chat_id, row.message_id);
-        await forgetTip(row.chat_id, row.message_id);
-        swept += 1;
-      } catch (err: any) {
-        errors += 1;
-        console.warn("tip sweep row failed", err?.message || err);
+
+      for (const messageId of ids) {
+        if (!batchOk) {
+          try {
+            await tg.deleteMessage(tok, chatId, messageId);
+          } catch (err: any) {
+            if (!tipAlreadyGoneError(err)) {
+              deferred += 1;
+              errors += 1;
+              pollStatus.last_error = `tip sweep delete chat=${chatId} mid=${messageId}: ${err?.message || err}`;
+              console.warn(
+                "tip sweep delete failed — keeping DB row for retry",
+                chatId,
+                messageId,
+                err?.message || err
+              );
+              continue;
+            }
+          }
+        }
+        try {
+          await db.deleteTipRow(chatId, messageId);
+          await forgetTip(chatId, messageId);
+          swept += 1;
+        } catch (err: any) {
+          errors += 1;
+          console.warn("tip sweep row failed", err?.message || err);
+        }
       }
     }
     if (rows.length < TIP_SWEEP_BATCH) break;

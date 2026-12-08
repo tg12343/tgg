@@ -1591,8 +1591,17 @@ export async function upsertAudienceMember(input: AudienceMemberUpsert) {
     row.joined_at = existing?.joined_at || now;
     row.left_at = null;
   } else {
+    // Leave-first (joined before bot was admin): still a real DB row — keep first_seen,
+    // preserve any prior joined_at, always stamp left_at / last_seen.
     row.left_at = now;
     if (existing?.joined_at) row.joined_at = existing.joined_at;
+  }
+
+  // Don't wipe profile fields on leave if Telegram omitted them
+  if (!isPresent && existing) {
+    if (!row.username && existing.username) row.username = existing.username;
+    if (!row.first_name && existing.first_name) row.first_name = existing.first_name;
+    if (!row.last_name && existing.last_name) row.last_name = existing.last_name;
   }
 
   const { data, error } = await getClient()
@@ -1616,20 +1625,25 @@ export async function markAudienceBotStarted(userId: number) {
 }
 
 export async function countAudienceByChat(): Promise<
-  Record<number, { active: number; total: number; bot_started: number }>
+  Record<number, { active: number; left: number; total: number; bot_started: number }>
 > {
   const { data, error } = await getClient()
     .from("audience_members")
     .select("chat_id,is_present,bot_started,is_bot");
   if (error) throw error;
-  const out: Record<number, { active: number; total: number; bot_started: number }> = {};
+  const out: Record<
+    number,
+    { active: number; left: number; total: number; bot_started: number }
+  > = {};
   for (const row of data || []) {
     const chatId = Number(row.chat_id);
     if (!Number.isFinite(chatId)) continue;
-    if (!out[chatId]) out[chatId] = { active: 0, total: 0, bot_started: 0 };
+    if (row.is_bot) continue;
+    if (!out[chatId]) out[chatId] = { active: 0, left: 0, total: 0, bot_started: 0 };
     out[chatId].total += 1;
-    if (row.is_present && !row.is_bot) out[chatId].active += 1;
-    if (row.bot_started && !row.is_bot) out[chatId].bot_started += 1;
+    if (row.is_present) out[chatId].active += 1;
+    else out[chatId].left += 1;
+    if (row.bot_started) out[chatId].bot_started += 1;
   }
   return out;
 }
@@ -1639,12 +1653,13 @@ export async function audienceLedgerStats() {
     .from("audience_members")
     .select("chat_id,is_present,bot_started,is_bot");
   if (error) throw error;
-  const rows = data || [];
-  const chats = new Set(rows.map((r) => Number(r.chat_id)).filter(Number.isFinite));
+  const humans = (data || []).filter((r) => !r.is_bot);
+  const chats = new Set(humans.map((r) => Number(r.chat_id)).filter(Number.isFinite));
   return {
-    people_rows: rows.length,
-    people_active: rows.filter((r) => r.is_present && !r.is_bot).length,
-    people_bot_started: rows.filter((r) => r.bot_started && !r.is_bot).length,
+    people_rows: humans.length,
+    people_active: humans.filter((r) => r.is_present).length,
+    people_left: humans.filter((r) => !r.is_present).length,
+    people_bot_started: humans.filter((r) => r.bot_started).length,
     chats_tracked: chats.size,
   };
 }
@@ -1662,12 +1677,14 @@ export async function listAudienceMembers(chatId: number, limit = 500) {
     .limit(Math.min(2000, Math.max(1, limit)));
   if (error) throw error;
   const rows = data || [];
+  const eventAt = (m: any) => {
+    const raw = m.last_seen_at || m.left_at || m.joined_at || m.first_seen_at || m.updated_at;
+    return raw ? new Date(raw).getTime() : 0;
+  };
   return rows.slice().sort((a: any, b: any) => {
     if (Boolean(a.is_present) !== Boolean(b.is_present)) {
       return a.is_present ? -1 : 1;
     }
-    const aj = a.joined_at ? new Date(a.joined_at).getTime() : 0;
-    const bj = b.joined_at ? new Date(b.joined_at).getTime() : 0;
-    return bj - aj;
+    return eventAt(b) - eventAt(a);
   });
 }

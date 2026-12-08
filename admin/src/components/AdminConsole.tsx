@@ -32,6 +32,7 @@ type AudienceChannel = {
   telegram_count?: number | null;
   telegram_error?: string | null;
   db_active?: number;
+  db_left?: number;
   db_total_seen?: number;
   db_bot_started?: number;
   coverage_pct?: number;
@@ -60,6 +61,7 @@ type Overview = {
     ledger?: {
       people_rows?: number;
       people_active?: number;
+      people_left?: number;
       people_bot_started?: number;
       chats_tracked?: number;
     };
@@ -79,6 +81,8 @@ type Row = {
   chatId: number | null;
   telegramCount: number | null;
   stored: number | null;
+  storedActive: number | null;
+  storedLeft: number | null;
 };
 
 function planName(code?: string | null) {
@@ -160,6 +164,8 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           chatId: null,
           telegramCount: null,
           stored: null,
+          storedActive: null,
+          storedLeft: null,
         });
         continue;
       }
@@ -177,7 +183,10 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           channelLabel: channelLabel(ch),
           chatId,
           telegramCount: cov?.telegram_count ?? null,
-          stored: cov?.db_active ?? (chatId != null ? 0 : null),
+          // Stored = everyone in DB (current + left)
+          stored: cov?.db_total_seen ?? (chatId != null ? 0 : null),
+          storedActive: cov?.db_active ?? (chatId != null ? 0 : null),
+          storedLeft: cov?.db_left ?? (chatId != null ? 0 : null),
         });
       }
     }
@@ -229,8 +238,11 @@ export function AdminConsole({ overview }: { overview: Overview }) {
   const pendingCount = orders.length;
   const totalChannels = stats.verified_channels ?? overview.audience?.channels?.length ?? 0;
   const totalPeople =
+    stats.audience_rows ?? overview.audience?.ledger?.people_rows ?? 0;
+  const peopleActive =
     stats.audience_active ?? overview.audience?.ledger?.people_active ?? 0;
-  const peopleEver = overview.audience?.ledger?.people_rows ?? totalPeople;
+  const peopleLeft =
+    stats.audience_left ?? overview.audience?.ledger?.people_left ?? Math.max(0, totalPeople - peopleActive);
 
   function openRow(r: Row) {
     if (r.chatId != null) router.push(`/channels/${r.chatId}`);
@@ -270,7 +282,11 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           { label: "Pending", value: pendingCount, highlight: pendingCount > 0 },
           { label: "Customers", value: stats.customers ?? users.length },
           { label: "Total channels", value: totalChannels },
-          { label: "People in DB", value: totalPeople, hint: peopleEver !== totalPeople ? `${peopleEver} ever seen` : null },
+          {
+            label: "People in DB",
+            value: totalPeople,
+            hint: `${peopleActive} current · ${peopleLeft} left`,
+          },
         ].map((s) => (
           <div
             key={s.label}
@@ -388,7 +404,8 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                     </p>
                     {r.chatId != null ? (
                       <p className="mt-1 text-xs text-ink-soft">
-                        TG {r.telegramCount ?? "—"} · Stored {r.stored ?? 0}
+                        TG {r.telegramCount ?? "—"} · DB {r.stored ?? 0}
+                        {r.storedLeft ? ` (${r.storedLeft} left)` : ""}
                       </p>
                     ) : null}
                   </div>
@@ -410,7 +427,7 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                 <th className="px-3 py-2.5 font-medium">Plan</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
                 <th className="px-3 py-2.5 font-medium">Telegram</th>
-                <th className="px-5 py-2.5 font-medium">Stored</th>
+                <th className="px-5 py-2.5 font-medium">Stored (DB)</th>
               </tr>
             </thead>
             <tbody>
@@ -447,7 +464,18 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                       {r.chatId != null ? r.telegramCount ?? "—" : "—"}
                     </td>
                     <td className="px-5 py-3 tabular-nums text-ink">
-                      {r.chatId != null ? r.stored ?? 0 : "—"}
+                      {r.chatId != null ? (
+                        <span>
+                          {r.stored ?? 0}
+                          {r.storedLeft ? (
+                            <span className="ml-1 text-xs text-ink-faint">
+                              ({r.storedActive ?? 0} now · {r.storedLeft} left)
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 ))

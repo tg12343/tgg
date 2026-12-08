@@ -73,10 +73,14 @@ function parseChannelUsername(input: unknown): string | null {
 
 /** Per-channel: Telegram live count vs rows we stored from join events. */
 async function buildAudienceCoverage(channels: any[]) {
-  let dbCounts: Record<number, { active: number; total: number; bot_started: number }> = {};
+  let dbCounts: Record<
+    number,
+    { active: number; left: number; total: number; bot_started: number }
+  > = {};
   let ledger = {
     people_rows: 0,
     people_active: 0,
+    people_left: 0,
     people_bot_started: 0,
     chats_tracked: 0,
   };
@@ -101,7 +105,7 @@ async function buildAudienceCoverage(channels: any[]) {
   const withCounts = await Promise.all(
     verified.map(async (c) => {
       const chatId = Number(c.chat_id);
-      const stored = dbCounts[chatId] || { active: 0, total: 0, bot_started: 0 };
+      const stored = dbCounts[chatId] || { active: 0, left: 0, total: 0, bot_started: 0 };
       let telegramCount: number | null = null;
       let telegramError: string | null = null;
       try {
@@ -109,6 +113,7 @@ async function buildAudienceCoverage(channels: any[]) {
       } catch (e: any) {
         telegramError = String(e?.message || e);
       }
+      // Coverage = current members we know / live TG count
       const coverage =
         telegramCount && telegramCount > 0
           ? Math.min(100, Math.round((stored.active / telegramCount) * 100))
@@ -125,6 +130,7 @@ async function buildAudienceCoverage(channels: any[]) {
         telegram_count: telegramCount,
         telegram_error: telegramError,
         db_active: stored.active,
+        db_left: stored.left,
         db_total_seen: stored.total,
         db_bot_started: stored.bot_started,
         coverage_pct: coverage,
@@ -340,6 +346,7 @@ export function createApp() {
         ledger: {
           people_rows: 0,
           people_active: 0,
+          people_left: 0,
           people_bot_started: 0,
           chats_tracked: 0,
         },
@@ -371,6 +378,7 @@ export function createApp() {
           ...overview.stats,
           pending_orders: pending_orders.length,
           audience_active: audience.ledger.people_active,
+          audience_left: audience.ledger.people_left ?? 0,
           audience_rows: audience.ledger.people_rows,
         },
         users: overview.users,
@@ -422,14 +430,16 @@ export function createApp() {
       const present = humans.filter((m) => m.is_present);
       const left = humans.filter((m) => !m.is_present);
       const bot_started = humans.filter((m) => m.bot_started).length;
-      const recent_joins = present
-        .filter((m) => m.joined_at)
+      const eventAt = (m: any) => {
+        const raw = m.last_seen_at || m.left_at || m.joined_at || m.first_seen_at || m.updated_at;
+        return raw ? new Date(raw).getTime() : 0;
+      };
+      // Recent stored events — joins AND leaves (leave-first rows count too)
+      const recent_activity = humans
         .slice()
-        .sort(
-          (a, b) =>
-            new Date(b.joined_at).getTime() - new Date(a.joined_at).getTime()
-        )
+        .sort((a, b) => eventAt(b) - eventAt(a))
         .slice(0, 50);
+      const recent_joins = recent_activity.filter((m) => m.is_present && m.joined_at).slice(0, 50);
       res.json({
         ok: true,
         chat_id: chatId,
@@ -469,6 +479,7 @@ export function createApp() {
                 : 0,
         },
         recent_joins,
+        recent_activity,
         members: humans,
       });
     } catch (err) {

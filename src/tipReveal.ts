@@ -49,8 +49,7 @@ function key(chatId: number, messageId: number) {
 }
 
 async function tipTtlMs(): Promise<number> {
-  const s = await db.getAppSettings();
-  return Math.max(1, s.tip_ttl_hours) * 60 * 60 * 1000;
+  return db.tipTtlMs();
 }
 
 function readDisk(): StoreFile {

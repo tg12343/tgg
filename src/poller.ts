@@ -22,7 +22,11 @@ import * as tg from "./tg.js";
 export { getBotId, getBotSnapshot, getBotUsername };
 
 /** Tip channel-message delete cadence — light indexed batch, not every update. */
-export const TIP_SWEEP_MS = 30 * 60 * 1000;
+export const TIP_SWEEP_MS = (() => {
+  const raw = Number(String(process.env.TIP_SWEEP_MS || "").trim());
+  if (Number.isFinite(raw) && raw >= 5_000) return Math.floor(raw);
+  return 30 * 60 * 1000;
+})();
 const TIP_SWEEP_BATCH = 40;
 const TIP_SWEEP_MAX_BATCHES = 3;
 

@@ -1405,6 +1405,20 @@ export type ChannelTipRow = {
   expires_at: string;
 };
 
+/**
+ * Tip lifetime in ms. `TIP_TTL_MS` env wins (for short tests, e.g. 60000).
+ * Else app_settings.tip_ttl_hours (default 4h).
+ */
+export async function tipTtlMs(): Promise<number> {
+  const raw = String(process.env.TIP_TTL_MS || "").trim();
+  if (raw) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 5_000) return Math.floor(n);
+  }
+  const settings = await getAppSettings();
+  return Math.max(1, settings.tip_ttl_hours) * 60 * 60 * 1000;
+}
+
 /** Upsert tip for ephemeral reveal (multi-channel). */
 export async function upsertTip(
   chatId: number,
@@ -1412,8 +1426,7 @@ export async function upsertTip(
   tipText: string,
   photoFileId?: string | null
 ): Promise<void> {
-  const settings = await getAppSettings();
-  const ttlMs = Math.max(1, settings.tip_ttl_hours) * 60 * 60 * 1000;
+  const ttlMs = await tipTtlMs();
   const expires = new Date(Date.now() + ttlMs).toISOString();
   const { error } = await getClient().from("channel_tips").upsert(
     {

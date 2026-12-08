@@ -348,10 +348,21 @@ export async function runSlowSync(force = false) {
  * Every ~30m: delete expired channel teasers + tip rows.
  * Batched (40 × 3 max per tick) so many channels stay cheap.
  */
+function tipAlreadyGoneError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || "").toLowerCase();
+  return (
+    msg.includes("message to delete not found") ||
+    msg.includes("message can't be deleted") ||
+    msg.includes("message not found") ||
+    msg.includes("bad request: message to delete not found")
+  );
+}
+
 export async function sweepExpiredChannelTips(token?: string) {
   const tok = token || botToken();
   let swept = 0;
   let errors = 0;
+  let deferred = 0;
   for (let b = 0; b < TIP_SWEEP_MAX_BATCHES; b++) {
     let rows: Array<{ chat_id: number; message_id: number }> = [];
     try {
@@ -362,11 +373,28 @@ export async function sweepExpiredChannelTips(token?: string) {
     }
     if (!rows.length) break;
     for (const row of rows) {
+      let telegramGone = false;
       try {
         await tg.deleteMessage(tok, row.chat_id, row.message_id);
-      } catch {
-        /* already deleted / no rights — still drop store */
+        telegramGone = true;
+      } catch (err: any) {
+        if (tipAlreadyGoneError(err)) {
+          telegramGone = true;
+        } else {
+          // Keep channel_tips row so the next sweep retries Telegram delete.
+          deferred += 1;
+          errors += 1;
+          pollStatus.last_error = `tip sweep delete chat=${row.chat_id} mid=${row.message_id}: ${err?.message || err}`;
+          console.warn(
+            "tip sweep delete failed — keeping DB row for retry",
+            row.chat_id,
+            row.message_id,
+            err?.message || err
+          );
+          continue;
+        }
       }
+      if (!telegramGone) continue;
       try {
         await db.deleteTipRow(row.chat_id, row.message_id);
         await forgetTip(row.chat_id, row.message_id);
@@ -381,7 +409,8 @@ export async function sweepExpiredChannelTips(token?: string) {
   pollStatus.last_tip_sweep = new Date().toISOString();
   if (swept) pollStatus.tips_swept = Number(pollStatus.tips_swept || 0) + swept;
   if (errors) pollStatus.tip_sweep_errors = Number(pollStatus.tip_sweep_errors || 0) + errors;
-  return { swept, errors };
+  if (deferred) pollStatus.tip_sweep_deferred = Number(pollStatus.tip_sweep_deferred || 0) + deferred;
+  return { swept, errors, deferred };
 }
 
 function startSlowSyncLoop() {

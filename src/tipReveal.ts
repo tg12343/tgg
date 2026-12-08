@@ -193,7 +193,13 @@ export async function storeTipPayload(
       payload.photoFileId || payload.album?.[0]?.fileId || null
     );
   } catch (err) {
-    console.warn("tip supabase upsert failed (disk/mem kept)", (err as any)?.message || err);
+    // Without this row, the 4h channel sweep never sees the wrap → sticker stays forever.
+    console.error(
+      "tip supabase upsert failed — channel wrap will NOT auto-delete",
+      chatId,
+      messageId,
+      (err as any)?.message || err
+    );
   }
 }
 

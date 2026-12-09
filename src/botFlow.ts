@@ -522,7 +522,7 @@ export async function handleCallback(
 
 /** Private tip view auto-closes after this many ms. */
 /** Private Open tip popup auto-close. */
-const EPHEMERAL_TIP_TTL_MS = 60 * 60 * 1000; // 1 hour
+const EPHEMERAL_TIP_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function scheduleEphemeralClose(
   token: string,
@@ -549,7 +549,7 @@ function scheduleDmClose(token: string, chatId: number, messageId: number) {
 
 /**
  * Tip reveal — callback_query_id ephemeral, then ack (clears Desktop Loading…).
- * Auto-closes the private tip after 1 hour.
+ * Auto-closes the private tip after 24 hours.
  */
 async function handleTipView(
   token: string,
@@ -730,7 +730,7 @@ async function handleTipView(
   try {
     const sent = await sendFormatted(telegramId);
     scheduleCloseFromSent(sent, telegramId);
-    await ack("Opened in private chat · closes in 1h");
+    await ack("Opened in private chat · closes in 24h");
     console.warn("tip:view dm fallback ok", { user: telegramId, ms: Date.now() - t0 });
   } catch (dmErr: any) {
     console.warn("tip DM fallback failed", dmErr?.message || dmErr);

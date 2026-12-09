@@ -359,7 +359,7 @@ export function createApp() {
         poller: pollStatus,
         settings: settings
           ? { tip_ttl_hours: settings.tip_ttl_hours }
-          : { tip_ttl_hours: 4 },
+          : { tip_ttl_hours: 12 },
         portal_base_url: portalBaseUrl(),
         ai: {
           enabled: Boolean(pollStatus.ai_enabled),

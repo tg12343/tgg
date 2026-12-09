@@ -99,7 +99,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   tip_teaser: "🔐",
   tip_button_prefix: "🔥",
   tip_button_fallback: "Open",
-  tip_ttl_hours: 4,
+  tip_ttl_hours: 12,
   tip_auto_label: true,
   feature_ephemeral: true,
   feature_ai_rewrite: false,
@@ -118,7 +118,7 @@ function toAppSettings(row: Partial<AppSettings> | null | undefined): AppSetting
       String(row?.tip_button_prefix ?? DEFAULT_APP_SETTINGS.tip_button_prefix).trim() || "🔥",
     tip_button_fallback:
       String(row?.tip_button_fallback ?? DEFAULT_APP_SETTINGS.tip_button_fallback).trim() || "Open",
-    tip_ttl_hours: Number.isFinite(ttl) && ttl > 0 ? Math.min(168, Math.floor(ttl)) : 4,
+    tip_ttl_hours: Number.isFinite(ttl) && ttl > 0 ? Math.min(168, Math.floor(ttl)) : 12,
     tip_auto_label: row?.tip_auto_label !== false,
     feature_ephemeral: row?.feature_ephemeral !== false,
     feature_ai_rewrite: Boolean(row?.feature_ai_rewrite),
@@ -1407,7 +1407,7 @@ export type ChannelTipRow = {
 
 /**
  * Tip lifetime in ms. `TIP_TTL_MS` env wins (for short tests, e.g. 60000).
- * Else app_settings.tip_ttl_hours (default 4h).
+ * Else app_settings.tip_ttl_hours (default 12h).
  */
 export async function tipTtlMs(): Promise<number> {
   const raw = String(process.env.TIP_TTL_MS || "").trim();

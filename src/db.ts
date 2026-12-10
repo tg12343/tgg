@@ -1637,47 +1637,124 @@ export async function markAudienceBotStarted(userId: number) {
   if (error) throw error;
 }
 
-export async function countAudienceByChat(): Promise<
-  Record<number, { active: number; left: number; total: number; bot_started: number }>
-> {
-  const { data, error } = await getClient()
+type AudienceChatCounts = {
+  active: number;
+  left: number;
+  total: number;
+  bot_started: number;
+};
+
+async function audienceHeadCount(
+  chatId: number | null,
+  extra?: { is_present?: boolean; bot_started?: boolean }
+): Promise<number> {
+  let q = getClient()
     .from("audience_members")
-    .select("chat_id,is_present,bot_started,is_bot");
+    .select("chat_id", { count: "exact", head: true })
+    .eq("is_bot", false);
+  if (chatId != null) q = q.eq("chat_id", chatId);
+  if (extra?.is_present != null) q = q.eq("is_present", extra.is_present);
+  if (extra?.bot_started != null) q = q.eq("bot_started", extra.bot_started);
+  const { count, error } = await q;
   if (error) throw error;
-  const out: Record<
-    number,
-    { active: number; left: number; total: number; bot_started: number }
-  > = {};
-  for (const row of data || []) {
-    const chatId = Number(row.chat_id);
-    if (!Number.isFinite(chatId)) continue;
-    if (row.is_bot) continue;
-    if (!out[chatId]) out[chatId] = { active: 0, left: 0, total: 0, bot_started: 0 };
-    out[chatId].total += 1;
-    if (row.is_present) out[chatId].active += 1;
-    else out[chatId].left += 1;
-    if (row.bot_started) out[chatId].bot_started += 1;
+  return Number(count || 0);
+}
+
+/** Exact DB totals for one channel (not capped by PostgREST row limit). */
+export async function countAudienceForChat(chatId: number): Promise<AudienceChatCounts> {
+  const id = Number(chatId);
+  if (!Number.isFinite(id)) return { active: 0, left: 0, total: 0, bot_started: 0 };
+  const [total, active, left, bot_started] = await Promise.all([
+    audienceHeadCount(id),
+    audienceHeadCount(id, { is_present: true }),
+    audienceHeadCount(id, { is_present: false }),
+    audienceHeadCount(id, { bot_started: true }),
+  ]);
+  return { total, active, left, bot_started };
+}
+
+/**
+ * Exact per-chat totals. Pass chatIds (verified channels) to avoid scanning the whole table
+ * with the default 1000-row page limit (which under-counted GFCRICKET badly).
+ */
+export async function countAudienceByChat(
+  chatIds?: number[]
+): Promise<Record<number, AudienceChatCounts>> {
+  const ids = (chatIds || [])
+    .map(Number)
+    .filter((n) => Number.isFinite(n));
+  if (ids.length) {
+    const entries = await Promise.all(
+      ids.map(async (chatId) => [chatId, await countAudienceForChat(chatId)] as const)
+    );
+    return Object.fromEntries(entries);
+  }
+
+  // Fallback: page through all rows (correct, slower).
+  const out: Record<number, AudienceChatCounts> = {};
+  const page = 1000;
+  let from = 0;
+  for (;;) {
+    const { data, error } = await getClient()
+      .from("audience_members")
+      .select("chat_id,is_present,bot_started,is_bot")
+      .range(from, from + page - 1);
+    if (error) throw error;
+    const rows = data || [];
+    if (!rows.length) break;
+    for (const row of rows) {
+      const chatId = Number(row.chat_id);
+      if (!Number.isFinite(chatId) || row.is_bot) continue;
+      if (!out[chatId]) out[chatId] = { active: 0, left: 0, total: 0, bot_started: 0 };
+      out[chatId].total += 1;
+      if (row.is_present) out[chatId].active += 1;
+      else out[chatId].left += 1;
+      if (row.bot_started) out[chatId].bot_started += 1;
+    }
+    if (rows.length < page) break;
+    from += page;
   }
   return out;
 }
 
 export async function audienceLedgerStats() {
-  const { data, error } = await getClient()
-    .from("audience_members")
-    .select("chat_id,is_present,bot_started,is_bot");
-  if (error) throw error;
-  const humans = (data || []).filter((r) => !r.is_bot);
-  const chats = new Set(humans.map((r) => Number(r.chat_id)).filter(Number.isFinite));
+  const [people_rows, people_active, people_left, people_bot_started] = await Promise.all([
+    audienceHeadCount(null),
+    audienceHeadCount(null, { is_present: true }),
+    audienceHeadCount(null, { is_present: false }),
+    audienceHeadCount(null, { bot_started: true }),
+  ]);
+  // Distinct chats: light page of chat_id only
+  const chats = new Set<number>();
+  const page = 1000;
+  let from = 0;
+  for (;;) {
+    const { data, error } = await getClient()
+      .from("audience_members")
+      .select("chat_id,is_bot")
+      .range(from, from + page - 1);
+    if (error) throw error;
+    const rows = data || [];
+    if (!rows.length) break;
+    for (const row of rows) {
+      if (row.is_bot) continue;
+      const id = Number(row.chat_id);
+      if (Number.isFinite(id)) chats.add(id);
+    }
+    if (rows.length < page) break;
+    from += page;
+  }
   return {
-    people_rows: humans.length,
-    people_active: humans.filter((r) => r.is_present).length,
-    people_left: humans.filter((r) => !r.is_present).length,
-    people_bot_started: humans.filter((r) => r.bot_started).length,
+    people_rows,
+    people_active,
+    people_left,
+    people_bot_started,
     chats_tracked: chats.size,
   };
 }
 
-export async function listAudienceMembers(chatId: number, limit = 500) {
+/** Recent members only (showcase). Full totals come from countAudienceForChat. */
+export async function listAudienceMembers(chatId: number, limit = 80) {
   const id = Number(chatId);
   if (!Number.isFinite(id)) return [];
   const { data, error } = await getClient()
@@ -1686,8 +1763,9 @@ export async function listAudienceMembers(chatId: number, limit = 500) {
       "chat_id,user_id,username,first_name,last_name,language_code,is_premium,is_bot,status,is_present,invite_privacy,bot_started,tags,joined_at,left_at,first_seen_at,last_seen_at,updated_at"
     )
     .eq("chat_id", id)
-    .order("joined_at", { ascending: false, nullsFirst: false })
-    .limit(Math.min(2000, Math.max(1, limit)));
+    .eq("is_bot", false)
+    .order("last_seen_at", { ascending: false, nullsFirst: false })
+    .limit(Math.min(200, Math.max(1, limit)));
   if (error) throw error;
   const rows = data || [];
   const eventAt = (m: any) => {

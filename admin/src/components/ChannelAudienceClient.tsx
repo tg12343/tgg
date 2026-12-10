@@ -181,9 +181,10 @@ export function ChannelAudienceClient({ data }: Props) {
       <section className="overflow-hidden rounded-2xl border border-line bg-white">
         <div className="flex flex-wrap items-end justify-between gap-2 border-b border-line px-4 py-3.5 sm:px-5">
           <div>
-            <h2 className="font-display text-base font-semibold sm:text-lg">All stored members</h2>
+            <h2 className="font-display text-base font-semibold sm:text-lg">Recent members</h2>
             <p className="mt-0.5 text-[13px] text-ink-faint">
-              {storedPresent} current · {storedLeft} left · {storedTotal} total in DB
+              Showing latest {members.length} · DB has {storedPresent} current · {storedLeft} left ·{" "}
+              {storedTotal} total stored
             </p>
           </div>
         </div>

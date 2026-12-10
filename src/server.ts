@@ -84,9 +84,16 @@ async function buildAudienceCoverage(channels: any[]) {
     people_bot_started: 0,
     chats_tracked: 0,
   };
+  const verified = channels.filter(
+    (c) => c.status === "verified" && c.chat_id != null && !c.paused
+  );
+  const verifiedIds = verified
+    .map((c) => Number(c.chat_id))
+    .filter((n) => Number.isFinite(n));
+
   try {
     [dbCounts, ledger] = await Promise.all([
-      db.countAudienceByChat(),
+      db.countAudienceByChat(verifiedIds),
       db.audienceLedgerStats(),
     ]);
   } catch (err: any) {
@@ -98,9 +105,6 @@ async function buildAudienceCoverage(channels: any[]) {
     };
   }
 
-  const verified = channels.filter(
-    (c) => c.status === "verified" && c.chat_id != null && !c.paused
-  );
   const token = botToken();
   const withCounts = await Promise.all(
     verified.map(async (c) => {
@@ -411,8 +415,13 @@ export function createApp() {
       }
       const channel = await db.getChannelByChatId(chatId);
       let members: any[] = [];
+      let counts = { active: 0, left: 0, total: 0, bot_started: 0 };
       try {
-        members = await db.listAudienceMembers(chatId);
+        // Exact DB totals + recent showcase rows only (not the full 60k list)
+        [counts, members] = await Promise.all([
+          db.countAudienceForChat(chatId),
+          db.listAudienceMembers(chatId, 80),
+        ]);
       } catch (err: any) {
         res.status(503).json({
           detail: err?.message || "audience_members missing — run supabase/audience_members.sql",
@@ -427,14 +436,10 @@ export function createApp() {
         telegram_error = String(e?.message || e);
       }
       const humans = members.filter((m) => !m.is_bot);
-      const present = humans.filter((m) => m.is_present);
-      const left = humans.filter((m) => !m.is_present);
-      const bot_started = humans.filter((m) => m.bot_started).length;
       const eventAt = (m: any) => {
         const raw = m.last_seen_at || m.left_at || m.joined_at || m.first_seen_at || m.updated_at;
         return raw ? new Date(raw).getTime() : 0;
       };
-      // Recent stored events — joins AND leaves (leave-first rows count too)
       const recent_activity = humans
         .slice()
         .sort((a, b) => eventAt(b) - eventAt(a))
@@ -467,14 +472,14 @@ export function createApp() {
         stats: {
           telegram_count,
           telegram_error,
-          stored_present: present.length,
-          stored_left: left.length,
-          stored_total: humans.length,
-          bot_started,
+          stored_present: counts.active,
+          stored_left: counts.left,
+          stored_total: counts.total,
+          bot_started: counts.bot_started,
           coverage_pct:
             telegram_count && telegram_count > 0
-              ? Math.min(100, Math.round((present.length / telegram_count) * 100))
-              : present.length > 0
+              ? Math.min(100, Math.round((counts.active / telegram_count) * 100))
+              : counts.active > 0
                 ? 100
                 : 0,
         },

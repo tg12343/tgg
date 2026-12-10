@@ -414,13 +414,13 @@ export function createApp() {
         return;
       }
       const channel = await db.getChannelByChatId(chatId);
-      let members: any[] = [];
+      let daily_adds: { day: string; added: number }[] = [];
       let counts = { active: 0, left: 0, total: 0, bot_started: 0 };
       try {
-        // Exact DB totals + recent showcase rows only (not the full 60k list)
-        [counts, members] = await Promise.all([
+        // Exact DB totals + per-day first-seen counts (no individual member list)
+        [counts, daily_adds] = await Promise.all([
           db.countAudienceForChat(chatId),
-          db.listAudienceMembers(chatId, 80),
+          db.listAudienceDailyAdds(chatId, 120),
         ]);
       } catch (err: any) {
         res.status(503).json({
@@ -435,16 +435,6 @@ export function createApp() {
       } catch (e: any) {
         telegram_error = String(e?.message || e);
       }
-      const humans = members.filter((m) => !m.is_bot);
-      const eventAt = (m: any) => {
-        const raw = m.last_seen_at || m.left_at || m.joined_at || m.first_seen_at || m.updated_at;
-        return raw ? new Date(raw).getTime() : 0;
-      };
-      const recent_activity = humans
-        .slice()
-        .sort((a, b) => eventAt(b) - eventAt(a))
-        .slice(0, 50);
-      const recent_joins = recent_activity.filter((m) => m.is_present && m.joined_at).slice(0, 50);
       res.json({
         ok: true,
         chat_id: chatId,
@@ -461,10 +451,10 @@ export function createApp() {
             }
           : {
               chat_id: chatId,
-              title: members[0]?.chat_title || null,
-              username: members[0]?.chat_username || null,
+              title: null,
+              username: null,
               status: null,
-              owner_telegram_id: members[0]?.owner_telegram_id ?? null,
+              owner_telegram_id: null,
               owner_username: null,
               plan_status: null,
               selected_plan: null,
@@ -483,9 +473,7 @@ export function createApp() {
                 ? 100
                 : 0,
         },
-        recent_joins,
-        recent_activity,
-        members: humans,
+        daily_adds,
       });
     } catch (err) {
       next(err);

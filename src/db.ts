@@ -1779,3 +1779,54 @@ export async function listAudienceMembers(chatId: number, limit = 80) {
     return eventAt(b) - eventAt(a);
   });
 }
+
+export type AudienceDayAdd = { day: string; added: number };
+
+/**
+ * Per-day first-seen counts for admin (no individual member rows).
+ * UTC days, newest first; empty days omitted.
+ */
+export async function listAudienceDailyAdds(
+  chatId: number,
+  days = 90
+): Promise<AudienceDayAdd[]> {
+  const id = Number(chatId);
+  if (!Number.isFinite(id)) return [];
+  const span = Math.min(180, Math.max(7, Math.floor(days)));
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+  const jobs: { day: string; start: string; end: string }[] = [];
+  for (let i = 0; i < span; i++) {
+    const startMs = todayUtc - i * 86_400_000;
+    const endMs = startMs + 86_400_000;
+    jobs.push({
+      day: new Date(startMs).toISOString().slice(0, 10),
+      start: new Date(startMs).toISOString(),
+      end: new Date(endMs).toISOString(),
+    });
+  }
+
+  const countDay = async (start: string, end: string) => {
+    const { count, error } = await getClient()
+      .from("audience_members")
+      .select("chat_id", { count: "exact", head: true })
+      .eq("chat_id", id)
+      .eq("is_bot", false)
+      .gte("first_seen_at", start)
+      .lt("first_seen_at", end);
+    if (error) throw error;
+    return Number(count || 0);
+  };
+
+  const out: AudienceDayAdd[] = [];
+  for (let i = 0; i < jobs.length; i += 20) {
+    const slice = jobs.slice(i, i + 20);
+    const counts = await Promise.all(slice.map((j) => countDay(j.start, j.end)));
+    slice.forEach((j, idx) => {
+      const added = counts[idx] || 0;
+      if (added > 0) out.push({ day: j.day, added });
+    });
+  }
+  return out;
+}

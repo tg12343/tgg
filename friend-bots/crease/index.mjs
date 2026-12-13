@@ -154,7 +154,7 @@ async function sendPoster(chatId, imagePath, caption, rows) {
 }
 
 async function welcome(chatId) {
-  // Crickso-style: English first, then Hindi/Marathi.
+  // /start → one English message only.
   await sendPoster(chatId, posterEn, "10 MIN WITHDRAWAL + 200% BONUS.", [
     [
       ["🚀 Play Now", playUrl],
@@ -162,6 +162,10 @@ async function welcome(chatId) {
     ],
     [["Guaranteed 10-Min Withdrawal", playUrl]],
   ]);
+}
+
+async function hourlyMessage(chatId) {
+  // Recurring blast → Hindi/Marathi poster only.
   await sendPoster(
     chatId,
     posterHi,
@@ -212,7 +216,7 @@ async function broadcastHourly() {
     console.log(`hourly blast start users=${ids.length}`);
     for (const u of ids) {
       try {
-        await welcome(u.chatId);
+        await hourlyMessage(u.chatId);
         ok += 1;
       } catch (err) {
         if (isBlockedError(err)) {

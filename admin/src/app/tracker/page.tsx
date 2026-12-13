@@ -77,48 +77,50 @@ export default async function TrackerPage() {
                 admin on a public channel.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-line bg-bg/40 text-[11px] text-ink-faint">
-                      <th className="px-4 py-2.5 font-medium sm:px-5">Channel</th>
-                      <th className="px-3 py-2.5 font-medium">Status</th>
-                      <th className="px-3 py-2.5 font-medium">Stored</th>
-                      <th className="px-4 py-2.5 font-medium sm:px-5">Last event</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {channels.map((c: any, i: number) => (
-                      <tr
-                        key={c.chat_id}
-                        className={`border-b border-line/60 ${i % 2 === 1 ? "bg-bg/40" : ""}`}
+              <div>
+                <div className="hidden border-b border-line bg-bg/40 px-5 py-2.5 text-[11px] text-ink-faint sm:grid sm:grid-cols-[1.4fr_0.7fr_1fr_0.9fr_7.5rem] sm:gap-3">
+                  <span>Channel</span>
+                  <span>Status</span>
+                  <span>Stored</span>
+                  <span>Last event</span>
+                  <span />
+                </div>
+                <ul>
+                  {channels.map((c: any, i: number) => (
+                    <li key={c.chat_id} className="border-b border-line/60 last:border-b-0">
+                      <Link
+                        href={`/tracker/${c.chat_id}`}
+                        prefetch
+                        className={`flex items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-accent-soft/40 sm:grid sm:grid-cols-[1.4fr_0.7fr_1fr_0.9fr_7.5rem] sm:gap-3 sm:px-5 ${
+                          i % 2 === 1 ? "bg-bg/40" : ""
+                        }`}
                       >
-                        <td className="px-4 py-3 sm:px-5">
-                          <Link
-                            href={`/tracker/${c.chat_id}`}
-                            className="font-medium text-ink hover:text-accent hover:underline"
-                          >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-ink">
                             {c.title || c.username || c.chat_id}
-                          </Link>
-                          <p className="text-xs text-ink-faint">
+                          </p>
+                          <p className="truncate text-xs text-ink-faint">
                             {c.username ? `@${c.username}` : c.chat_id}
                           </p>
-                        </td>
-                        <td className="px-3 py-3 capitalize text-ink-soft">{c.status}</td>
-                        <td className="px-3 py-3 tabular-nums text-ink">
+                        </div>
+                        <p className="hidden capitalize text-sm text-ink-soft sm:block">{c.status}</p>
+                        <p className="hidden tabular-nums text-sm text-ink sm:block">
                           {Number(c.total || 0).toLocaleString("en-US")}
                           <span className="text-xs text-ink-faint">
                             {" "}
                             · {Number(c.present || 0).toLocaleString("en-US")} in
                           </span>
-                        </td>
-                        <td className="px-4 py-3 text-ink-faint sm:px-5">
+                        </p>
+                        <p className="hidden text-sm text-ink-faint sm:block">
                           {formatShortDate(c.last_event_at)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        </p>
+                        <span className="shrink-0 rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-soft sm:justify-self-end">
+                          View list
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </section>

@@ -365,108 +365,70 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           </p>
         ) : null}
 
-        <ul className="md:hidden">
-          {filtered.length === 0 ? (
-            <li className="px-4 py-8 text-sm text-ink-faint">Nothing to show.</li>
-          ) : (
-            filtered.map((r, i) => (
-              <li key={r.key}>
-                <Link
-                  href={hrefFor(r)}
-                  prefetch
-                  className={`flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-accent-soft/40 ${
-                    i % 2 === 1 ? "bg-bg/50" : ""
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-ink">{r.customerName}</p>
-                    <p className="text-xs text-ink-faint">
-                      {r.channelLabel || "No channel"} · {r.plan}
-                    </p>
-                    {r.chatId != null ? (
-                      <p className="mt-1 text-xs text-ink-soft">
-                        DB {r.stored ?? 0}
-                        {r.storedLeft ? ` · ${r.storedLeft} left` : ""}
-                      </p>
-                    ) : null}
-                  </div>
-                  <span className={`shrink-0 text-xs font-medium capitalize ${statusTone(r.status)}`}>
-                    {r.status || "—"}
-                  </span>
-                </Link>
-              </li>
-            ))
-          )}
-        </ul>
-
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-line bg-bg/40 text-[11px] text-ink-faint">
-                <th className="px-5 py-2.5 font-medium">Customer</th>
-                <th className="px-3 py-2.5 font-medium">Channel</th>
-                <th className="px-3 py-2.5 font-medium">Plan</th>
-                <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-5 py-2.5 font-medium">Stored (DB)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-5 py-8 text-ink-faint">
-                    Nothing to show.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((r, i) => (
-                  <tr
-                    key={r.key}
-                    className={`border-b border-line/60 hover:bg-accent-soft/30 ${
+        {filtered.length === 0 ? (
+          <p className="px-4 py-8 text-sm text-ink-faint sm:px-5">Nothing to show.</p>
+        ) : (
+          <>
+            <div className="hidden border-b border-line bg-bg/40 px-5 py-2.5 text-[11px] text-ink-faint md:grid md:grid-cols-[1.3fr_1fr_0.8fr_0.7fr_1.1fr_7.5rem] md:gap-3">
+              <span>Customer</span>
+              <span>Channel</span>
+              <span>Plan</span>
+              <span>Status</span>
+              <span>Stored (DB)</span>
+              <span className="text-right"> </span>
+            </div>
+            <ul>
+              {filtered.map((r, i) => (
+                <li key={r.key} className="border-b border-line/60 last:border-b-0">
+                  <Link
+                    href={hrefFor(r)}
+                    prefetch
+                    className={`flex items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-accent-soft/40 sm:px-5 md:grid md:grid-cols-[1.3fr_1fr_0.8fr_0.7fr_1.1fr_7.5rem] md:gap-3 ${
                       i % 2 === 1 ? "bg-bg/40" : ""
                     }`}
                   >
-                    <td className="px-5 py-3">
-                      <Link href={`/users/${r.telegramId}`} prefetch className="font-medium text-ink hover:text-accent">
-                        {r.customerName}
-                      </Link>
-                      <p className="text-xs text-ink-faint">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink">{r.customerName}</p>
+                      <p className="truncate text-xs text-ink-faint">
                         {r.customerHandle || `ID ${r.telegramId}`}
                         {r.portal ? ` · ${r.portal}` : ""}
                       </p>
-                    </td>
-                    <td className="px-3 py-3 text-ink-soft">
-                      {r.chatId != null ? (
-                        <Link href={`/channels/${r.chatId}`} prefetch className="hover:text-accent">
-                          {r.channelLabel || "Channel"}
-                        </Link>
-                      ) : (
-                        <span className="text-ink-faint">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-ink-soft">{r.plan}</td>
-                    <td className={`px-3 py-3 font-medium capitalize ${statusTone(r.status)}`}>
+                      <p className="mt-0.5 truncate text-xs text-ink-faint md:hidden">
+                        {r.channelLabel || "No channel"} · {r.plan}
+                      </p>
+                    </div>
+                    <p className="hidden truncate text-sm text-ink-soft md:block">
+                      {r.channelLabel || "—"}
+                    </p>
+                    <p className="hidden text-sm text-ink-soft md:block">{r.plan}</p>
+                    <p
+                      className={`hidden text-sm font-medium capitalize md:block ${statusTone(r.status)}`}
+                    >
                       {r.status || "—"}
-                    </td>
-                    <td className="px-5 py-3 tabular-nums text-ink">
+                    </p>
+                    <p className="hidden tabular-nums text-sm text-ink md:block">
                       {r.chatId != null ? (
-                        <span>
+                        <>
                           {r.stored ?? 0}
                           {r.storedLeft ? (
                             <span className="ml-1 text-xs text-ink-faint">
                               ({r.storedActive ?? 0} now · {r.storedLeft} left)
                             </span>
                           ) : null}
-                        </span>
+                        </>
                       ) : (
                         "—"
                       )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                    </p>
+                    <span className="shrink-0 rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-soft md:justify-self-end">
+                      {r.chatId != null ? "View list" : "Open"}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </section>
     </div>
   );

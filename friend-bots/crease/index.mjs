@@ -21,7 +21,9 @@ loadEnv();
 
 const token = (process.env.PROMO_BOT_TOKEN || "").trim();
 const playUrl = (process.env.PLAY_URL || "").trim();
-const poster = path.join(root, "assets", "poster.jpg");
+const posterEn = path.join(root, "assets", "poster.jpg");
+const posterHi = path.join(root, "assets", "poster-hi.jpg");
+const avatar = path.join(root, "assets", "avatar.jpg");
 const dataDir = path.join(root, "data");
 const usersFile = path.join(dataDir, "users.json");
 const stateFile = path.join(dataDir, "broadcast-state.json");
@@ -40,8 +42,12 @@ if (!playUrl.startsWith("https://")) {
   console.error("PLAY_URL must be https");
   process.exit(1);
 }
-if (!fs.existsSync(poster)) {
+if (!fs.existsSync(posterEn)) {
   console.error("assets/poster.jpg missing");
+  process.exit(1);
+}
+if (!fs.existsSync(posterHi)) {
+  console.error("assets/poster-hi.jpg missing");
   process.exit(1);
 }
 
@@ -127,12 +133,16 @@ function keys(rows) {
   };
 }
 
-async function sendPoster(chatId, caption, rows) {
+async function sendPoster(chatId, imagePath, caption, rows) {
   const form = new FormData();
   form.set("chat_id", String(chatId));
   form.set("caption", caption);
   form.set("reply_markup", JSON.stringify(keys(rows)));
-  form.set("photo", new Blob([fs.readFileSync(poster)]), "poster.jpg");
+  form.set(
+    "photo",
+    new Blob([fs.readFileSync(imagePath)]),
+    path.basename(imagePath)
+  );
   const res = await fetch(`${api}/sendPhoto`, { method: "POST", body: form });
   const data = await res.json();
   if (!data.ok) {
@@ -144,21 +154,31 @@ async function sendPoster(chatId, caption, rows) {
 }
 
 async function welcome(chatId) {
-  // One message only — poster + buttons.
+  // Crickso-style: English first, then Hindi/Marathi.
+  await sendPoster(chatId, posterEn, "10 MIN WITHDRAWAL + 200% BONUS.", [
+    [
+      ["🚀 Play Now", playUrl],
+      ["Claim 200% Bonus", playUrl],
+    ],
+    [["Guaranteed 10-Min Withdrawal", playUrl]],
+  ]);
   await sendPoster(
     chatId,
+    posterHi,
     [
-      "10 MIN WITHDRAWAL + 200% BONUS.",
-      "",
       "एका बॉलवर मॅच जिंकत नाही, मग एका बोनसवर का थांबायचं?",
-      "550% वेलकम लॅडर · 200% | 150% | 100% | 100%",
+      "",
+      "550% वेलकम लॅडर आता LIVE आहे.",
+      "पहिला: 200% | दुसरा: 150% | तिसरा: 100% | चौथा: 100%",
+      "",
+      "⚡ प्रत्येक विजय पेमेंट फक्त 10 मिनिटांत गॅरंटीड.",
     ].join("\n"),
     [
       [
-        ["Play Now", playUrl],
-        ["Claim 200% Bonus", playUrl],
+        ["आता खेळा", playUrl],
+        ["संपर्क करा", playUrl],
       ],
-      [["Guaranteed 10-Min Withdrawal", playUrl]],
+      [["200% बोनस मिळवा 💰", playUrl]],
     ]
   );
 }
@@ -234,33 +254,37 @@ function scheduleBroadcasts() {
 }
 
 async function syncBotProfile() {
-  // Pre-Start screen: Telegram only shows name / about / description / profile photo.
-  // Use the promo poster as the bot photo so it acts like the banner behind Start.
   await call("setMyName", { name: "1Win Pitch" });
   await call("setMyShortDescription", {
     short_description: "10 min withdrawal. 200% bonus. Play now.",
   });
+  // Shown in the empty chat under "What can this bot do?"
   await call("setMyDescription", {
-    description: [
-      "1Win Pitch — cricket bonus bot.",
-      "",
-      "10-min withdrawal guarantee",
-      "200% deposit bonus",
-      "All sports + casino",
-      "",
-      "Tap Start to claim.",
-    ].join("\n"),
+    description:
+      "🎉 Get 550% Welcome Bonus — Aviator, Crazy Time, Fortune Tiger and more. Claim now.",
   });
   await call("setMyCommands", {
     commands: [{ command: "start", description: "Claim bonus" }],
   });
   try {
+    await call("setChatMenuButton", {
+      menu_button: {
+        type: "web_app",
+        text: "Play Now",
+        web_app: { url: playUrl },
+      },
+    });
+  } catch (err) {
+    console.warn("menu button skipped", err?.message || err);
+  }
+  const pic = fs.existsSync(avatar) ? avatar : posterEn;
+  try {
     const form = new FormData();
     form.set(
       "photo",
-      JSON.stringify({ type: "static", photo: "attach://banner" })
+      JSON.stringify({ type: "static", photo: "attach://avatar" })
     );
-    form.set("banner", new Blob([fs.readFileSync(poster)]), "banner.jpg");
+    form.set("avatar", new Blob([fs.readFileSync(pic)]), "avatar.jpg");
     const res = await fetch(`${api}/setMyProfilePhoto`, {
       method: "POST",
       body: form,

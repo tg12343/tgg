@@ -22,6 +22,15 @@ loadEnv();
 const token = (process.env.PROMO_BOT_TOKEN || "").trim();
 const playUrl = (process.env.PLAY_URL || "").trim();
 const poster = path.join(root, "assets", "poster.jpg");
+const dataDir = path.join(root, "data");
+const usersFile = path.join(dataDir, "users.json");
+const stateFile = path.join(dataDir, "broadcast-state.json");
+const HOUR_MS = 60 * 60 * 1000;
+const broadcastEveryMs = Math.max(
+  60_000,
+  Number(process.env.BROADCAST_EVERY_MS || HOUR_MS) || HOUR_MS
+);
+const sendDelayMs = Math.max(35, Number(process.env.BROADCAST_DELAY_MS || 50) || 50);
 
 if (!token) {
   console.error("PROMO_BOT_TOKEN missing");
@@ -36,7 +45,63 @@ if (!fs.existsSync(poster)) {
   process.exit(1);
 }
 
+fs.mkdirSync(dataDir, { recursive: true });
+
 const api = `https://api.telegram.org/bot${token}`;
+
+function readJson(file, fallback) {
+  try {
+    if (!fs.existsSync(file)) return fallback;
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(file, value) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+}
+
+/** @returns {Record<string, {chatId:number, username?:string, firstName?:string, startedAt:string, lastSeenAt:string, blocked?:boolean}>} */
+function loadUsers() {
+  const raw = readJson(usersFile, {});
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+function saveUsers(users) {
+  writeJson(usersFile, users);
+}
+
+function loadState() {
+  const raw = readJson(stateFile, {});
+  return {
+    lastBroadcastAt: Number(raw.lastBroadcastAt || 0) || 0,
+  };
+}
+
+function saveState(state) {
+  writeJson(stateFile, state);
+}
+
+function rememberUser(msg) {
+  const chatId = msg.chat?.id;
+  if (!chatId) return;
+  const key = String(chatId);
+  const users = loadUsers();
+  const now = new Date().toISOString();
+  const prev = users[key];
+  users[key] = {
+    chatId,
+    username: msg.from?.username || prev?.username || undefined,
+    firstName: msg.from?.first_name || prev?.firstName || undefined,
+    startedAt: prev?.startedAt || now,
+    lastSeenAt: now,
+    blocked: false,
+  };
+  saveUsers(users);
+}
 
 async function call(method, body) {
   const res = await fetch(`${api}/${method}`, {
@@ -45,7 +110,12 @@ async function call(method, body) {
     body: JSON.stringify(body || {}),
   });
   const data = await res.json();
-  if (!data.ok) throw new Error(`${method}: ${data.description || res.status}`);
+  if (!data.ok) {
+    const err = new Error(`${method}: ${data.description || res.status}`);
+    err.code = data.error_code;
+    err.description = data.description;
+    throw err;
+  }
   return data.result;
 }
 
@@ -65,7 +135,12 @@ async function sendPoster(chatId, caption, rows) {
   form.set("photo", new Blob([fs.readFileSync(poster)]), "poster.jpg");
   const res = await fetch(`${api}/sendPhoto`, { method: "POST", body: form });
   const data = await res.json();
-  if (!data.ok) throw new Error(`sendPhoto: ${data.description || res.status}`);
+  if (!data.ok) {
+    const err = new Error(`sendPhoto: ${data.description || res.status}`);
+    err.code = data.error_code;
+    err.description = data.description;
+    throw err;
+  }
 }
 
 async function welcome(chatId) {
@@ -96,6 +171,76 @@ async function welcome(chatId) {
   );
 }
 
+function isBlockedError(err) {
+  const d = String(err?.description || err?.message || "").toLowerCase();
+  return (
+    err?.code === 403 ||
+    d.includes("blocked by the user") ||
+    d.includes("user is deactivated") ||
+    d.includes("chat not found")
+  );
+}
+
+async function sleep(ms) {
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+let broadcasting = false;
+
+async function broadcastHourly() {
+  if (broadcasting) return;
+  broadcasting = true;
+  const started = Date.now();
+  try {
+    const users = loadUsers();
+    const ids = Object.values(users).filter((u) => u && !u.blocked && u.chatId);
+    let ok = 0;
+    let fail = 0;
+    let blocked = 0;
+    console.log(`hourly blast start users=${ids.length}`);
+    for (const u of ids) {
+      try {
+        await welcome(u.chatId);
+        ok += 1;
+      } catch (err) {
+        if (isBlockedError(err)) {
+          users[String(u.chatId)] = {
+            ...u,
+            blocked: true,
+            lastSeenAt: new Date().toISOString(),
+          };
+          blocked += 1;
+        } else {
+          fail += 1;
+          console.warn(`blast ${u.chatId}:`, err?.message || err);
+        }
+      }
+      await sleep(sendDelayMs);
+    }
+    saveUsers(users);
+    saveState({ lastBroadcastAt: Date.now() });
+    console.log(
+      `hourly blast done ok=${ok} blocked=${blocked} fail=${fail} ms=${Date.now() - started}`
+    );
+  } finally {
+    broadcasting = false;
+  }
+}
+
+function scheduleBroadcasts() {
+  const tick = async () => {
+    const state = loadState();
+    const due = Date.now() - state.lastBroadcastAt >= broadcastEveryMs;
+    if (!due) return;
+    await broadcastHourly();
+  };
+  // Check often; only send when a full hour passed since last blast.
+  setInterval(() => {
+    tick().catch((err) => console.warn("broadcast tick", err?.message || err));
+  }, 30_000);
+  console.log(`hourly blast armed every=${broadcastEveryMs}ms`);
+}
+
 async function boot() {
   await call("deleteWebhook", { drop_pending_updates: false });
   await call("setMyCommands", {
@@ -109,7 +254,8 @@ async function boot() {
     console.warn("menu button skipped", err?.message || err);
   }
   const me = await call("getMe");
-  console.log(`CreasePlay polling @${me.username}`);
+  const n = Object.keys(loadUsers()).length;
+  console.log(`1Win Pitch polling @${me.username} stored_users=${n}`);
 }
 
 let offset;
@@ -122,6 +268,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 }
 
 await boot();
+scheduleBroadcasts();
 while (!abort.signal.aborted) {
   try {
     const updates = await call("getUpdates", {
@@ -135,11 +282,12 @@ while (!abort.signal.aborted) {
       if (!msg || msg.chat?.type !== "private") continue;
       const text = String(msg.text || "");
       if (text.startsWith("/start") || text.startsWith("/help")) {
+        rememberUser(msg);
         await welcome(msg.chat.id);
       }
     }
   } catch (err) {
     console.warn(err?.message || err);
-    await new Promise((r) => setTimeout(r, 3000));
+    await sleep(3000);
   }
 }

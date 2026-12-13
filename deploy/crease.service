@@ -1,5 +1,5 @@
 [Unit]
-Description=CreasePlay promo bot
+Description=1Win Pitch promo bot
 After=network.target
 
 [Service]

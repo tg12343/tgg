@@ -27,3 +27,4 @@ posts/outbox/
 posts/sent/
 venv/
 web/node_modules/
+**/.env

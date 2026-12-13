@@ -32,11 +32,11 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-5 py-16">
-      <div className="w-full max-w-md rounded-[1.5rem] border border-line bg-white p-7 shadow-[0_24px_60px_-40px_rgba(10,10,10,0.45)]">
+    <div className="flex min-h-screen items-center justify-center bg-bg px-5 py-16">
+      <div className="w-full max-w-md rounded-2xl border border-line bg-white p-8">
         <p className="text-[10px] uppercase tracking-[0.18em] text-ink-faint">{BRAND.name}</p>
-        <h1 className="font-display mt-2 text-2xl font-semibold tracking-tight">Admin</h1>
-        <p className="mt-1 text-sm text-ink-soft">Approve payments and manage every customer.</p>
+        <h1 className="font-display mt-2 text-2xl font-semibold tracking-tight">Operations</h1>
+        <p className="mt-1 text-sm text-ink-soft">Sign in to approve payments and manage channels.</p>
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
           {error ? (
             <p className="rounded-xl border border-danger-soft bg-danger-soft px-3 py-2 text-sm text-danger">

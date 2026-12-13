@@ -1,17 +1,11 @@
 import type { Metadata } from "next";
-import { Manrope, Outfit } from "next/font/google";
+import { Outfit } from "next/font/google";
 import "./globals.css";
 
-const body = Manrope({
+const body = Outfit({
   subsets: ["latin"],
   variable: "--font-body",
   weight: ["400", "500", "600", "700"],
-});
-
-const display = Outfit({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["500", "600", "700"],
 });
 
 export const metadata: Metadata = {
@@ -33,7 +27,7 @@ export const viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${body.variable} ${display.variable} h-full`}>
+    <html lang="en" className={`${body.variable} h-full`}>
       <body className="min-h-full font-sans antialiased">{children}</body>
     </html>
   );

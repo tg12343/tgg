@@ -44,8 +44,8 @@ export default async function ChannelAudiencePage({
   return (
     <AppShell title={title} subtitle="Daily adds + DB totals while the bot is admin.">
       <p className="mb-5">
-        <Link href="/" className="text-sm text-ink-soft transition hover:text-accent">
-          ← Dashboard
+        <Link href="/" prefetch className="text-sm text-ink-soft transition hover:text-accent">
+          ← Operations
         </Link>
       </p>
       {error ? (

@@ -25,7 +25,7 @@ export default async function AdminPage() {
   }
 
   return (
-    <AppShell title="Dashboard" subtitle="Payments, customers, channels, and people in the database.">
+    <AppShell title="Operations" subtitle="Payments, customers, and stored audience. Live Telegram counts are on each channel page.">
       {error ? (
         <p className="mb-6 rounded-xl border border-danger-soft bg-danger-soft px-4 py-3 text-sm text-danger">
           {error}

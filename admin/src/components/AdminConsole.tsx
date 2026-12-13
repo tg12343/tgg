@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { formatShortDate } from "@/lib/plan";
 import { CUSTOM_PLAN, PLANS } from "@/lib/brand";
 
@@ -114,7 +114,6 @@ function channelLabel(ch: { title?: string | null; username?: string | null }) {
 }
 
 export function AdminConsole({ overview }: { overview: Overview }) {
-  const router = useRouter();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +204,6 @@ export function AdminConsole({ overview }: { overview: Overview }) {
       .slice(0, 120);
   }, [rows, q]);
 
-  /** Optimistic: drop row instantly, then confirm with API (Approve feels instant). */
   async function actOnOrder(publicId: string, action: "approve" | "decline") {
     const key = action === "approve" ? publicId : `d:${publicId}`;
     const snapshot = orders;
@@ -219,18 +217,11 @@ export function AdminConsole({ overview }: { overview: Overview }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `${action} failed`);
       setBusy(null);
-      router.refresh();
     } catch (e: any) {
       setOrders(snapshot);
       setError(e?.message || "Action failed");
       setBusy(null);
     }
-  }
-
-  async function logout() {
-    await fetch("/api/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
   }
 
   const stats = overview.stats || {};
@@ -244,31 +235,21 @@ export function AdminConsole({ overview }: { overview: Overview }) {
   const peopleLeft =
     stats.audience_left ?? overview.audience?.ledger?.people_left ?? Math.max(0, totalPeople - peopleActive);
 
-  function openRow(r: Row) {
-    if (r.chatId != null) router.push(`/channels/${r.chatId}`);
-    else router.push(`/users/${r.telegramId}`);
+  function hrefFor(r: Row) {
+    return r.chatId != null ? `/channels/${r.chatId}` : `/users/${r.telegramId}`;
   }
 
   return (
     <div className="space-y-6 sm:space-y-7">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-[13px] text-ink-soft sm:text-sm">
-          <span
-            className={`inline-block h-2 w-2 rounded-full ${online ? "bg-accent" : "bg-danger"}`}
-            aria-hidden
-          />
-          <span>
-            @{overview.bot?.username || "bot"}
-            <span className="text-ink-faint"> · {online ? "Online" : "Offline"}</span>
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={logout}
-          className="rounded-full border border-line px-3.5 py-1.5 text-[13px] text-ink-soft transition hover:border-line-strong hover:text-ink"
-        >
-          Sign out
-        </button>
+      <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-soft">
+        <span
+          className={`inline-block h-2 w-2 rounded-full ${online ? "bg-accent" : "bg-danger"}`}
+          aria-hidden
+        />
+        <span>
+          @{overview.bot?.username || "bot"}
+          <span className="text-ink-faint"> · {online ? "Online" : "Offline"}</span>
+        </span>
       </div>
 
       {error ? (
@@ -290,7 +271,7 @@ export function AdminConsole({ overview }: { overview: Overview }) {
         ].map((s) => (
           <div
             key={s.label}
-            className="rounded-2xl border border-line bg-white/90 px-4 py-3.5 shadow-[0_12px_40px_-28px_rgba(10,10,10,0.35)] backdrop-blur-sm"
+            className="rounded-2xl border border-line bg-white px-4 py-3.5"
           >
             <p className="text-[11px] text-ink-faint">{s.label}</p>
             <p
@@ -307,7 +288,7 @@ export function AdminConsole({ overview }: { overview: Overview }) {
         ))}
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-line bg-white/90 shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-sm">
+      <section className="overflow-hidden rounded-2xl border border-line bg-white">
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
           <h2 className="font-display text-base font-semibold tracking-tight sm:text-lg">
             Payments
@@ -360,14 +341,14 @@ export function AdminConsole({ overview }: { overview: Overview }) {
       </section>
 
       {/* One merged table: customer + channel coverage */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-white/90 shadow-[0_18px_48px_-30px_rgba(10,10,10,0.28)] backdrop-blur-sm">
+      <section className="overflow-hidden rounded-2xl border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
           <div>
             <h2 className="font-display text-base font-semibold tracking-tight sm:text-lg">
               Customers & channels
             </h2>
             <p className="mt-0.5 text-[13px] text-ink-faint">
-              Open a channel row for member list and live totals.
+              Open a channel for daily adds and live Telegram count.
             </p>
           </div>
           <input
@@ -390,10 +371,10 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           ) : (
             filtered.map((r, i) => (
               <li key={r.key}>
-                <button
-                  type="button"
-                  onClick={() => openRow(r)}
-                  className={`flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition active:bg-accent-soft/40 ${
+                <Link
+                  href={hrefFor(r)}
+                  prefetch
+                  className={`flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-accent-soft/40 ${
                     i % 2 === 1 ? "bg-bg/50" : ""
                   }`}
                 >
@@ -404,15 +385,15 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                     </p>
                     {r.chatId != null ? (
                       <p className="mt-1 text-xs text-ink-soft">
-                        TG {r.telegramCount ?? "—"} · DB {r.stored ?? 0}
-                        {r.storedLeft ? ` (${r.storedLeft} left)` : ""}
+                        DB {r.stored ?? 0}
+                        {r.storedLeft ? ` · ${r.storedLeft} left` : ""}
                       </p>
                     ) : null}
                   </div>
                   <span className={`shrink-0 text-xs font-medium capitalize ${statusTone(r.status)}`}>
                     {r.status || "—"}
                   </span>
-                </button>
+                </Link>
               </li>
             ))
           )}
@@ -426,14 +407,13 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                 <th className="px-3 py-2.5 font-medium">Channel</th>
                 <th className="px-3 py-2.5 font-medium">Plan</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium">Telegram</th>
                 <th className="px-5 py-2.5 font-medium">Stored (DB)</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-8 text-ink-faint">
+                  <td colSpan={5} className="px-5 py-8 text-ink-faint">
                     Nothing to show.
                   </td>
                 </tr>
@@ -441,27 +421,31 @@ export function AdminConsole({ overview }: { overview: Overview }) {
                 filtered.map((r, i) => (
                   <tr
                     key={r.key}
-                    onClick={() => openRow(r)}
-                    className={`cursor-pointer border-b border-line/60 transition hover:bg-accent-soft/35 ${
+                    className={`border-b border-line/60 hover:bg-accent-soft/30 ${
                       i % 2 === 1 ? "bg-bg/40" : ""
                     }`}
                   >
                     <td className="px-5 py-3">
-                      <p className="font-medium text-ink">{r.customerName}</p>
+                      <Link href={`/users/${r.telegramId}`} prefetch className="font-medium text-ink hover:text-accent">
+                        {r.customerName}
+                      </Link>
                       <p className="text-xs text-ink-faint">
                         {r.customerHandle || `ID ${r.telegramId}`}
                         {r.portal ? ` · ${r.portal}` : ""}
                       </p>
                     </td>
                     <td className="px-3 py-3 text-ink-soft">
-                      {r.channelLabel || <span className="text-ink-faint">—</span>}
+                      {r.chatId != null ? (
+                        <Link href={`/channels/${r.chatId}`} prefetch className="hover:text-accent">
+                          {r.channelLabel || "Channel"}
+                        </Link>
+                      ) : (
+                        <span className="text-ink-faint">—</span>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-ink-soft">{r.plan}</td>
                     <td className={`px-3 py-3 font-medium capitalize ${statusTone(r.status)}`}>
                       {r.status || "—"}
-                    </td>
-                    <td className="px-3 py-3 tabular-nums text-ink">
-                      {r.chatId != null ? r.telegramCount ?? "—" : "—"}
                     </td>
                     <td className="px-5 py-3 tabular-nums text-ink">
                       {r.chatId != null ? (

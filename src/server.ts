@@ -73,8 +73,8 @@ function parseChannelUsername(input: unknown): string | null {
   return username;
 }
 
-/** Per-channel: Telegram live count vs rows we stored from join events. */
-async function buildAudienceCoverage(channels: any[]) {
+/** Per-channel DB totals. Set live:true to also hit Telegram getChatMemberCount (slow). */
+async function buildAudienceCoverage(channels: any[], opts: { live?: boolean } = {}) {
   let dbCounts: Record<
     number,
     { active: number; left: number; total: number; bot_started: number }
@@ -107,19 +107,20 @@ async function buildAudienceCoverage(channels: any[]) {
     };
   }
 
-  const token = botToken();
+  const token = opts.live ? botToken() : "";
   const withCounts = await Promise.all(
     verified.map(async (c) => {
       const chatId = Number(c.chat_id);
       const stored = dbCounts[chatId] || { active: 0, left: 0, total: 0, bot_started: 0 };
       let telegramCount: number | null = null;
       let telegramError: string | null = null;
-      try {
-        telegramCount = await tg.getChatMemberCount(token, chatId);
-      } catch (e: any) {
-        telegramError = String(e?.message || e);
+      if (opts.live) {
+        try {
+          telegramCount = await tg.getChatMemberCount(token, chatId);
+        } catch (e: any) {
+          telegramError = String(e?.message || e);
+        }
       }
-      // Coverage = current members we know / live TG count
       const coverage =
         telegramCount && telegramCount > 0
           ? Math.min(100, Math.round((stored.active / telegramCount) * 100))
@@ -346,7 +347,7 @@ export function createApp() {
         db.listSubmittedWebOrders().catch(() => []),
         db.getAppSettings(true).catch(() => null),
       ]);
-      const audience = await buildAudienceCoverage(overview.channels).catch((err: any) => ({
+      const audience = await buildAudienceCoverage(overview.channels, { live: false }).catch((err: any) => ({
         ok: false,
         error: err?.message || "audience failed",
         ledger: {

@@ -39,8 +39,8 @@ export default async function UserDetailPage({
       subtitle={handle || "Customer detail"}
     >
       <div className="mb-4">
-        <Link href="/" className="text-sm text-accent underline-offset-2 hover:underline">
-          ← Customers
+        <Link href="/" prefetch className="text-sm text-ink-soft transition hover:text-accent">
+          ← Operations
         </Link>
       </div>
       {error ? (

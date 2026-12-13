@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatShortDate } from "@/lib/plan";
@@ -191,7 +192,17 @@ export function UserDetailClient({ data }: { data: Props["data"] }) {
                 }`}
               >
                 <div>
-                  <p className="font-medium text-ink">{channelLabel(ch)}</p>
+                  {ch.chat_id ? (
+                    <Link
+                      href={`/channels/${ch.chat_id}`}
+                      prefetch
+                      className="font-medium text-ink hover:text-accent"
+                    >
+                      {channelLabel(ch)}
+                    </Link>
+                  ) : (
+                    <p className="font-medium text-ink">{channelLabel(ch)}</p>
+                  )}
                   <p className="text-xs text-ink-faint">
                     {ch.chat_id ? `ID ${ch.chat_id}` : "No chat ID"}
                   </p>

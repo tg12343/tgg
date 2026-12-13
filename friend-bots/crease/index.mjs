@@ -144,29 +144,21 @@ async function sendPoster(chatId, caption, rows) {
 }
 
 async function welcome(chatId) {
-  await sendPoster(chatId, "10 MIN WITHDRAWAL + 200% BONUS.", [
-    [
-      ["Play Now", playUrl],
-      ["Claim 200% Bonus", playUrl],
-    ],
-    [["Guaranteed 10-Min Withdrawal", playUrl]],
-  ]);
+  // One message only — poster + buttons.
   await sendPoster(
     chatId,
     [
+      "10 MIN WITHDRAWAL + 200% BONUS.",
+      "",
       "एका बॉलवर मॅच जिंकत नाही, मग एका बोनसवर का थांबायचं?",
-      "",
-      "550% वेलकम लॅडर आता LIVE आहे.",
-      "पहिला: 200% | दुसरा: 150% | तिसरा: 100% | चौथा: 100%",
-      "",
-      "प्रत्येक पेमेंट 10 मिनिटांत.",
+      "550% वेलकम लॅडर · 200% | 150% | 100% | 100%",
     ].join("\n"),
     [
       [
-        ["आता खेळा", playUrl],
-        ["संपर्क करा", playUrl],
+        ["Play Now", playUrl],
+        ["Claim 200% Bonus", playUrl],
       ],
-      [["200% बोनस मिळवा", playUrl]],
+      [["Guaranteed 10-Min Withdrawal", playUrl]],
     ]
   );
 }
@@ -241,17 +233,54 @@ function scheduleBroadcasts() {
   console.log(`hourly blast armed every=${broadcastEveryMs}ms`);
 }
 
-async function boot() {
-  await call("deleteWebhook", { drop_pending_updates: false });
+async function syncBotProfile() {
+  // Pre-Start screen: Telegram only shows name / about / description / profile photo.
+  // Use the promo poster as the bot photo so it acts like the banner behind Start.
+  await call("setMyName", { name: "1Win Pitch" });
+  await call("setMyShortDescription", {
+    short_description: "10 min withdrawal. 200% bonus. Play now.",
+  });
+  await call("setMyDescription", {
+    description: [
+      "1Win Pitch — cricket bonus bot.",
+      "",
+      "10-min withdrawal guarantee",
+      "200% deposit bonus",
+      "All sports + casino",
+      "",
+      "Tap Start to claim.",
+    ].join("\n"),
+  });
   await call("setMyCommands", {
-    commands: [{ command: "start", description: "Open bonus" }],
+    commands: [{ command: "start", description: "Claim bonus" }],
   });
   try {
-    await call("setChatMenuButton", {
-      menu_button: { type: "web_app", text: "Play Now", web_app: { url: playUrl } },
+    const form = new FormData();
+    form.set(
+      "photo",
+      JSON.stringify({ type: "static", photo: "attach://banner" })
+    );
+    form.set("banner", new Blob([fs.readFileSync(poster)]), "banner.jpg");
+    const res = await fetch(`${api}/setMyProfilePhoto`, {
+      method: "POST",
+      body: form,
     });
+    const data = await res.json();
+    if (!data.ok) {
+      console.warn("profile photo skipped", data.description || res.status);
+    }
   } catch (err) {
-    console.warn("menu button skipped", err?.message || err);
+    console.warn("profile photo skipped", err?.message || err);
+  }
+}
+
+async function boot() {
+  await call("deleteWebhook", { drop_pending_updates: false });
+  await syncBotProfile();
+  // Don't blast right after restart — wait a full hour from now if never set.
+  const state = loadState();
+  if (!state.lastBroadcastAt) {
+    saveState({ lastBroadcastAt: Date.now() });
   }
   const me = await call("getMe");
   const n = Object.keys(loadUsers()).length;

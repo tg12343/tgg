@@ -15,6 +15,8 @@ import {
   startTelegram,
   stopTelegram,
 } from "./poller.js";
+import * as trackerStore from "./tracker/store.js";
+import { startTracker, stopTracker, trackerStatus } from "./tracker/poller.js";
 import * as session from "./session.js";
 import * as publicApi from "./publicApi.js";
 import { resolveTelegramChat } from "./telegramIdentity.js";
@@ -480,6 +482,55 @@ export function createApp() {
     }
   });
 
+  app.get("/admin/tracker", requireAdminMw, async (_req, res, next) => {
+    try {
+      const [channels, ledger] = await Promise.all([
+        trackerStore.listTrackerChannels(),
+        trackerStore.trackerLedgerStats(),
+      ]);
+      res.json({
+        ok: true,
+        poller: trackerStatus,
+        ledger,
+        channels,
+      });
+    } catch (err: any) {
+      res.status(503).json({
+        detail: err?.message || "tracker tables missing — run supabase/tracker.sql",
+      });
+    }
+  });
+
+  app.get("/admin/tracker/:chatId", requireAdminMw, async (req, res, next) => {
+    try {
+      const chatId = Number(req.params.chatId);
+      if (!Number.isFinite(chatId)) {
+        res.status(400).json({ detail: "Invalid chat id" });
+        return;
+      }
+      const [channel, counts, daily_adds] = await Promise.all([
+        trackerStore.getTrackerChannel(chatId),
+        trackerStore.countTrackerForChat(chatId),
+        trackerStore.listTrackerDailyAdds(chatId, 120),
+      ]);
+      res.json({
+        ok: true,
+        chat_id: chatId,
+        channel,
+        stats: {
+          stored_present: counts.present,
+          stored_left: counts.left,
+          stored_total: counts.total,
+        },
+        daily_adds,
+      });
+    } catch (err: any) {
+      res.status(503).json({
+        detail: err?.message || "tracker tables missing — run supabase/tracker.sql",
+      });
+    }
+  });
+
   /** Demo: paste a draft → see cleaned before/after (does not post to Telegram). */
   app.post("/admin/ai/preview", requireAdminMw, async (req, res, next) => {
     try {
@@ -932,6 +983,7 @@ export function createApp() {
       ok: true,
       poller: pollStatus,
       bot: getBotSnapshot(),
+      tracker: trackerStatus,
     });
   });
 
@@ -985,13 +1037,18 @@ export function createApp() {
 export async function startServer(port: number) {
   await db.initDb();
   await startTelegram();
+  await startTracker();
   const app = createApp();
   const server = app.listen(port, "127.0.0.1", () => {
     console.log(`Ind Protection API on http://127.0.0.1:${port}`);
     console.log(`Mode: ${pollStatus.mode} · bot @${getBotUsername()}`);
+    if (trackerStatus.enabled) {
+      console.log(`Join tracker: @${trackerStatus.username || "starting"}`);
+    }
   });
   const shutdown = () => {
     stopTelegram();
+    stopTracker();
     server.close(() => process.exit(0));
   };
   process.on("SIGINT", shutdown);

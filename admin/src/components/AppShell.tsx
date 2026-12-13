@@ -31,6 +31,18 @@ export function AppShell({
             </p>
           </Link>
           <nav className="flex shrink-0 flex-wrap items-center justify-end gap-0.5 sm:gap-1" aria-label="Apps">
+            <Link
+              href="/"
+              className="rounded-full px-2 py-1.5 text-[12px] text-ink-soft transition hover:bg-accent-soft hover:text-ink sm:px-3 sm:text-sm"
+            >
+              Dashboard
+            </Link>
+            <Link
+              href="/tracker"
+              className="rounded-full px-2 py-1.5 text-[12px] text-ink-soft transition hover:bg-accent-soft hover:text-ink sm:px-3 sm:text-sm"
+            >
+              Tracker
+            </Link>
             <a
               href={LANDING}
               className="rounded-full px-2 py-1.5 text-[12px] text-ink-soft transition hover:bg-accent-soft hover:text-ink sm:px-3 sm:text-sm"

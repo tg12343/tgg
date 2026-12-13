@@ -436,10 +436,15 @@ export async function getWebhookInfo(token: string) {
   return apiCall(token, "getWebhookInfo");
 }
 
-export async function getUpdates(token: string, offset?: number, timeout = 25) {
+export async function getUpdates(
+  token: string,
+  offset?: number,
+  timeout = 25,
+  allowedUpdates?: string[]
+) {
   const payload: Record<string, unknown> = {
     timeout,
-    allowed_updates: [
+    allowed_updates: allowedUpdates || [
       "message",
       "channel_post",
       "edited_message",

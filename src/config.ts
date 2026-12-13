@@ -20,6 +20,11 @@ export function botToken(): string {
   return token;
 }
 
+/** Join-tracker bot (public channels). Empty = tracker poller stays off. */
+export function trackerBotToken(): string {
+  return env("TRACKER_BOT_TOKEN");
+}
+
 export function telegramMode(): "polling" | "webhook" {
   return env("TELEGRAM_MODE", "polling").toLowerCase() === "webhook"
     ? "webhook"

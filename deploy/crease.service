@@ -1,0 +1,18 @@
+[Unit]
+Description=CreasePlay promo bot
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/ind-protection/friend-bots/crease
+EnvironmentFile=/opt/ind-protection/friend-bots/crease/.env
+ExecStart=/usr/bin/node index.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

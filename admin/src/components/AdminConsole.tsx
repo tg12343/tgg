@@ -31,6 +31,8 @@ type AudienceChannel = {
   owner_username?: string | null;
   telegram_count?: number | null;
   telegram_error?: string | null;
+  telegram_count_source?: string | null;
+  protection_bot_in_channel?: boolean | null;
   db_active?: number;
   db_left?: number;
   db_total_seen?: number;
@@ -66,6 +68,19 @@ type Overview = {
       chats_tracked?: number;
     };
     channels?: AudienceChannel[];
+  };
+  tracker?: {
+    ok?: boolean;
+    error?: string | null;
+    ledger?: { people?: number; present?: number; left?: number; channels_active?: number };
+    channels?: {
+      chat_id: number;
+      title?: string | null;
+      total?: number;
+      present?: number;
+      today_added?: number;
+      yesterday_added?: number;
+    }[];
   };
 };
 
@@ -234,6 +249,12 @@ export function AdminConsole({ overview }: { overview: Overview }) {
     stats.audience_active ?? overview.audience?.ledger?.people_active ?? 0;
   const peopleLeft =
     stats.audience_left ?? overview.audience?.ledger?.people_left ?? Math.max(0, totalPeople - peopleActive);
+  const trackerChannels = overview.tracker?.channels || [];
+  const trackerToday = trackerChannels.reduce((n, c) => n + (c.today_added || 0), 0);
+  const trackerYesterday = trackerChannels.reduce((n, c) => n + (c.yesterday_added || 0), 0);
+  const staleProtection = (overview.audience?.channels || []).filter(
+    (c) => c.protection_bot_in_channel === false
+  );
 
   function hrefFor(r: Row) {
     return r.chatId != null ? `/channels/${r.chatId}` : `/users/${r.telegramId}`;
@@ -255,6 +276,13 @@ export function AdminConsole({ overview }: { overview: Overview }) {
       {error ? (
         <p className="rounded-xl border border-danger-soft bg-danger-soft px-4 py-3 text-sm text-danger">
           {error}
+        </p>
+      ) : null}
+
+      {staleProtection.length > 0 ? (
+        <p className="rounded-xl border border-danger-soft bg-danger-soft px-4 py-3 text-sm text-danger">
+          Protection bot is not in {staleProtection.map((c) => c.title || c.chat_id).join(", ")}.
+          New joins there are stored by the join tracker until the protection bot is added back as admin.
         </p>
       ) : null}
 
@@ -339,6 +367,49 @@ export function AdminConsole({ overview }: { overview: Overview }) {
           </ul>
         )}
       </section>
+
+      {overview.tracker?.ok ? (
+        <section className="overflow-hidden rounded-2xl border border-line bg-white">
+          <div className="border-b border-line px-4 py-3.5 sm:px-5">
+            <h2 className="font-display text-base font-semibold tracking-tight sm:text-lg">
+              Join tracker
+            </h2>
+            <p className="mt-0.5 text-[13px] text-ink-faint">
+              Live joins from @ChannelLedgerBot · today {trackerToday.toLocaleString("en-US")} · yesterday{" "}
+              {trackerYesterday.toLocaleString("en-US")} · stored{" "}
+              {(overview.tracker.ledger?.people ?? 0).toLocaleString("en-US")}
+            </p>
+          </div>
+          <ul>
+            {trackerChannels.map((c, i) => (
+              <li key={c.chat_id} className="border-b border-line/60 last:border-b-0">
+                <Link
+                  href={`/tracker/${c.chat_id}`}
+                  prefetch
+                  className={`flex items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-accent-soft/40 sm:px-5 ${
+                    i % 2 === 1 ? "bg-bg/40" : ""
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-ink">{c.title || c.chat_id}</p>
+                    <p className="text-xs text-ink-faint">
+                      today {Number(c.today_added || 0).toLocaleString("en-US")} · yesterday{" "}
+                      {Number(c.yesterday_added || 0).toLocaleString("en-US")}
+                    </p>
+                  </div>
+                  <p className="tabular-nums text-sm text-ink">
+                    {Number(c.total || 0).toLocaleString("en-US")} stored
+                  </p>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : overview.tracker?.error ? (
+        <p className="rounded-xl border border-danger-soft bg-danger-soft px-4 py-3 text-sm text-danger">
+          {overview.tracker.error}
+        </p>
+      ) : null}
 
       {/* One merged table: customer + channel coverage */}
       <section className="overflow-hidden rounded-2xl border border-line bg-white">

@@ -1,3 +1,4 @@
+import * as db from "../db.js";
 import * as tg from "../tg.js";
 import * as store from "./store.js";
 
@@ -120,6 +121,32 @@ async function handleChatMember(update: Json, botId: number) {
     isBot: Boolean(person.is_bot),
     status,
   });
+
+  // Keep the protection audience ledger current even if that bot was removed.
+  try {
+    const owned = await db.getChannelByChatId(chatId);
+    if (owned) {
+      await db.upsertAudienceMember({
+        chatId,
+        userId,
+        username: person.username,
+        firstName: person.first_name,
+        lastName: person.last_name,
+        languageCode: person.language_code,
+        isPremium: Boolean(person.is_premium),
+        isBot: Boolean(person.is_bot),
+        status,
+        chatType,
+        chatUsername: chat.username,
+        chatTitle: chat.title,
+        ownerTelegramId: owned.telegram_id != null ? Number(owned.telegram_id) : null,
+        source: "tracker",
+        tags: present ? ["joined", "tracker"] : ["left", "tracker"],
+      });
+    }
+  } catch (err: any) {
+    console.warn("audience mirror from tracker failed", err?.message || err);
+  }
 
   return { action: present ? "joined" : "left", chat_id: chatId, user_id: userId };
 }

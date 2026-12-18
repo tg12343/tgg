@@ -22,10 +22,14 @@ type Props = {
     stats?: {
       telegram_count?: number | null;
       telegram_error?: string | null;
+      telegram_count_source?: string | null;
+      protection_bot_in_channel?: boolean;
       stored_present?: number;
       stored_left?: number;
       stored_total?: number;
       bot_started?: number;
+      tracker_stored?: number;
+      tracker_present?: number;
       coverage_pct?: number;
     };
     daily_adds?: DayAdd[];
@@ -43,6 +47,18 @@ export function ChannelAudienceClient({ data }: Props) {
 
   return (
     <div className="space-y-6">
+      {stats.protection_bot_in_channel === false ? (
+        <p className="rounded-xl border border-danger-soft bg-danger-soft px-4 py-3 text-sm text-danger">
+          Protection bot is not in this channel, so it stopped storing joins.
+          {stats.telegram_count_source === "tracker"
+            ? " Live Telegram count is from the join tracker bot."
+            : ""}
+          {(stats.tracker_stored || 0) > 0
+            ? ` Tracker has stored ${Number(stats.tracker_stored).toLocaleString("en-US")} people here.`
+            : ""}
+        </p>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-3 text-sm text-ink-soft">
         {data.channel?.username ? <span>@{data.channel.username}</span> : null}
         {data.channel?.owner_username ? (
@@ -69,7 +85,11 @@ export function ChannelAudienceClient({ data }: Props) {
           {
             label: "On Telegram now",
             value: stats.telegram_count != null ? stats.telegram_count : "—",
-            hint: stats.telegram_error ? "Count unavailable" : null,
+            hint: stats.telegram_error
+              ? "Count unavailable"
+              : stats.telegram_count_source === "tracker"
+                ? "From join tracker bot"
+                : null,
           },
           {
             label: "Stored in DB",

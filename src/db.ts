@@ -1830,3 +1830,175 @@ export async function listAudienceDailyAdds(
   }
   return out;
 }
+
+/**
+ * Copy tracker join/leave rows into audience_members when the protection bot
+ * missed them (kicked / chat not found). Preserves tracker first_seen_at so
+ * daily adds on the admin channel page stay accurate.
+ */
+export async function syncAudienceFromTracker(chatId?: number) {
+  const filterChat = chatId != null && Number.isFinite(Number(chatId)) ? Number(chatId) : null;
+  const protectionIds = new Set(
+    (await listAllChannels())
+      .map((c) => Number(c.chat_id))
+      .filter((n) => Number.isFinite(n))
+  );
+  if (filterChat != null && !protectionIds.has(filterChat)) {
+    return { scanned: 0, inserted: 0, updated: 0 };
+  }
+  const page = 500;
+  let from = 0;
+  let scanned = 0;
+  let inserted = 0;
+  let updated = 0;
+
+  const channelMeta = new Map<
+    number,
+    { title?: string | null; username?: string | null; chatType?: string | null; ownerTelegramId?: number | null }
+  >();
+
+  async function metaFor(id: number) {
+    if (channelMeta.has(id)) return channelMeta.get(id)!;
+    let title: string | null = null;
+    let username: string | null = null;
+    let chatType: string | null = "channel";
+    let ownerTelegramId: number | null = null;
+    try {
+      const { data } = await getClient()
+        .from("tracker_channels")
+        .select("title,username,chat_type")
+        .eq("chat_id", id)
+        .maybeSingle();
+      title = data?.title || null;
+      username = data?.username || null;
+      chatType = data?.chat_type || "channel";
+    } catch {
+      /* tracker tables optional */
+    }
+    try {
+      const owned = await getChannelByChatId(id);
+      if (owned?.telegram_id != null) ownerTelegramId = Number(owned.telegram_id);
+      if (!title && owned?.title) title = owned.title;
+      if (!username && owned?.username) username = owned.username;
+    } catch {
+      /* ignore */
+    }
+    const meta = { title, username, chatType, ownerTelegramId };
+    channelMeta.set(id, meta);
+    return meta;
+  }
+
+  for (;;) {
+    let q = getClient()
+      .from("tracker_members")
+      .select(
+        "chat_id,user_id,username,first_name,last_name,language_code,is_premium,is_bot,status,is_present,first_seen_at,last_seen_at,joined_at,left_at,updated_at"
+      )
+      .eq("is_bot", false)
+      .order("chat_id", { ascending: true })
+      .range(from, from + page - 1);
+    if (filterChat != null) q = q.eq("chat_id", filterChat);
+    const { data, error } = await q;
+    if (error) throw error;
+    const rows = (data || []).filter((row) => protectionIds.has(Number(row.chat_id)));
+    if (!(data || []).length) break;
+
+    const idsByChat = new Map<number, number[]>();
+    for (const row of rows) {
+      const cid = Number(row.chat_id);
+      const uid = Number(row.user_id);
+      if (!Number.isFinite(cid) || !Number.isFinite(uid)) continue;
+      const list = idsByChat.get(cid) || [];
+      list.push(uid);
+      idsByChat.set(cid, list);
+    }
+
+    const existing = new Map<string, any>();
+    for (const [cid, uids] of idsByChat) {
+      const { data: found, error: findErr } = await getClient()
+        .from("audience_members")
+        .select("chat_id,user_id,last_seen_at,is_present,status,joined_at,first_seen_at")
+        .eq("chat_id", cid)
+        .in("user_id", uids);
+      if (findErr) throw findErr;
+      for (const row of found || []) {
+        existing.set(`${row.chat_id}:${row.user_id}`, row);
+      }
+    }
+
+    const inserts: Record<string, unknown>[] = [];
+    for (const row of rows) {
+      scanned += 1;
+      const cid = Number(row.chat_id);
+      const uid = Number(row.user_id);
+      if (!Number.isFinite(cid) || !Number.isFinite(uid) || uid <= 0) continue;
+      const key = `${cid}:${uid}`;
+      const prev = existing.get(key);
+      const meta = await metaFor(cid);
+      const trackerSeen = row.last_seen_at || row.updated_at || row.first_seen_at;
+      if (!prev) {
+        inserts.push({
+          chat_id: cid,
+          user_id: uid,
+          username: row.username || null,
+          first_name: row.first_name || null,
+          last_name: row.last_name || null,
+          language_code: row.language_code || null,
+          is_premium: Boolean(row.is_premium),
+          is_bot: false,
+          status: row.status || (row.is_present ? "member" : "left"),
+          is_present: Boolean(row.is_present),
+          chat_type: meta.chatType || "channel",
+          chat_username: meta.username || null,
+          chat_title: meta.title || null,
+          owner_telegram_id: meta.ownerTelegramId,
+          tags: row.is_present ? ["joined", "tracker"] : ["left", "tracker"],
+          source: "tracker_sync",
+          invite_privacy: "unknown",
+          bot_started: false,
+          first_seen_at: row.first_seen_at || trackerSeen,
+          last_seen_at: trackerSeen,
+          joined_at: row.joined_at || (row.is_present ? row.first_seen_at : null),
+          left_at: row.is_present ? null : row.left_at || trackerSeen,
+          updated_at: trackerSeen,
+        });
+        continue;
+      }
+      const prevSeen = prev.last_seen_at ? new Date(prev.last_seen_at).getTime() : 0;
+      const nextSeen = trackerSeen ? new Date(trackerSeen).getTime() : 0;
+      if (nextSeen > prevSeen) {
+        const { error: upErr } = await getClient()
+          .from("audience_members")
+          .update({
+            username: row.username || undefined,
+            first_name: row.first_name || undefined,
+            last_name: row.last_name || undefined,
+            status: row.status || prev.status,
+            is_present: Boolean(row.is_present),
+            last_seen_at: trackerSeen,
+            joined_at: prev.joined_at || row.joined_at || prev.first_seen_at,
+            left_at: row.is_present ? null : row.left_at || trackerSeen,
+            updated_at: trackerSeen,
+          })
+          .eq("chat_id", cid)
+          .eq("user_id", uid);
+        if (upErr) throw upErr;
+        updated += 1;
+      }
+    }
+
+    for (let i = 0; i < inserts.length; i += 200) {
+      const slice = inserts.slice(i, i + 200);
+      const { error: insErr } = await getClient()
+        .from("audience_members")
+        .upsert(slice, { onConflict: "chat_id,user_id" });
+      if (insErr) throw insErr;
+      inserted += slice.length;
+    }
+
+    if ((data || []).length < page) break;
+    from += page;
+  }
+
+  return { scanned, inserted, updated };
+}

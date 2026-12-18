@@ -3,7 +3,7 @@ import express, { type Request, type Response, type NextFunction } from "express
 import cors from "cors";
 import * as auth from "./auth.js";
 import * as botFlow from "./botFlow.js";
-import { bffSharedSecret, botToken, env, portalBaseUrl, telegramMode } from "./config.js";
+import { bffSharedSecret, botToken, env, portalBaseUrl, telegramMode, trackerBotToken } from "./config.js";
 import * as db from "./db.js";
 import {
   getBotId,
@@ -73,6 +73,41 @@ function parseChannelUsername(input: unknown): string | null {
   return username;
 }
 
+async function liveMemberCount(chatId: number): Promise<{
+  count: number | null;
+  error: string | null;
+  source: "protection" | "tracker" | null;
+}> {
+  try {
+    const count = await tg.getChatMemberCount(botToken(), chatId);
+    return { count, error: null, source: "protection" };
+  } catch (e: any) {
+    const first = String(e?.message || e);
+    const tracker = trackerBotToken();
+    if (tracker) {
+      try {
+        const count = await tg.getChatMemberCount(tracker, chatId);
+        return { count, error: null, source: "tracker" };
+      } catch (e2: any) {
+        return { count: null, error: first, source: null };
+      }
+    }
+    return { count: null, error: first, source: null };
+  }
+}
+
+function mergeDailyAdds(
+  primary: { day: string; added: number }[],
+  extra: { day: string; added: number }[]
+) {
+  const map = new Map<string, number>();
+  for (const row of primary) map.set(row.day, Math.max(map.get(row.day) || 0, row.added || 0));
+  for (const row of extra) map.set(row.day, Math.max(map.get(row.day) || 0, row.added || 0));
+  return Array.from(map.entries())
+    .map(([day, added]) => ({ day, added }))
+    .sort((a, b) => (a.day < b.day ? 1 : -1));
+}
+
 /** Per-channel DB totals. Set live:true to also hit Telegram getChatMemberCount (slow). */
 async function buildAudienceCoverage(channels: any[], opts: { live?: boolean } = {}) {
   let dbCounts: Record<
@@ -107,19 +142,18 @@ async function buildAudienceCoverage(channels: any[], opts: { live?: boolean } =
     };
   }
 
-  const token = opts.live ? botToken() : "";
   const withCounts = await Promise.all(
     verified.map(async (c) => {
       const chatId = Number(c.chat_id);
       const stored = dbCounts[chatId] || { active: 0, left: 0, total: 0, bot_started: 0 };
       let telegramCount: number | null = null;
       let telegramError: string | null = null;
+      let telegramSource: "protection" | "tracker" | null = null;
       if (opts.live) {
-        try {
-          telegramCount = await tg.getChatMemberCount(token, chatId);
-        } catch (e: any) {
-          telegramError = String(e?.message || e);
-        }
+        const live = await liveMemberCount(chatId);
+        telegramCount = live.count;
+        telegramError = live.error;
+        telegramSource = live.source;
       }
       const coverage =
         telegramCount && telegramCount > 0
@@ -136,6 +170,8 @@ async function buildAudienceCoverage(channels: any[], opts: { live?: boolean } =
         plan_status: c.plan_status || null,
         telegram_count: telegramCount,
         telegram_error: telegramError,
+        telegram_count_source: telegramSource,
+        protection_bot_in_channel: opts.live ? telegramSource === "protection" : null,
         db_active: stored.active,
         db_left: stored.left,
         db_total_seen: stored.total,
@@ -347,7 +383,7 @@ export function createApp() {
         db.listSubmittedWebOrders().catch(() => []),
         db.getAppSettings(true).catch(() => null),
       ]);
-      const audience = await buildAudienceCoverage(overview.channels, { live: false }).catch((err: any) => ({
+      const audience = await buildAudienceCoverage(overview.channels, { live: true }).catch((err: any) => ({
         ok: false,
         error: err?.message || "audience failed",
         ledger: {
@@ -359,6 +395,26 @@ export function createApp() {
         },
         channels: [],
       }));
+      let tracker: any = null;
+      try {
+        const [channels, ledger] = await Promise.all([
+          trackerStore.listTrackerChannels(),
+          trackerStore.trackerLedgerStats(),
+        ]);
+        const today = new Date().toISOString().slice(0, 10);
+        const yest = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+        const withDaily = await Promise.all(
+          channels.map(async (ch: any) => {
+            const daily = await trackerStore.listTrackerDailyAdds(Number(ch.chat_id), 7);
+            const todayAdded = daily.find((d) => d.day === today)?.added || 0;
+            const yesterdayAdded = daily.find((d) => d.day === yest)?.added || 0;
+            return { ...ch, today_added: todayAdded, yesterday_added: yesterdayAdded, daily_adds: daily };
+          })
+        );
+        tracker = { ok: true, poller: trackerStatus, ledger, channels: withDaily };
+      } catch (err: any) {
+        tracker = { ok: false, error: err?.message || "tracker unavailable", channels: [] };
+      }
       const snap = getBotSnapshot();
       res.json({
         ok: true,
@@ -391,6 +447,7 @@ export function createApp() {
         users: overview.users,
         channels: overview.channels,
         audience,
+        tracker,
         pending_payments,
         pending_orders,
       });
@@ -431,13 +488,29 @@ export function createApp() {
         });
         return;
       }
-      let telegram_count: number | null = null;
-      let telegram_error: string | null = null;
       try {
-        telegram_count = await tg.getChatMemberCount(botToken(), chatId);
-      } catch (e: any) {
-        telegram_error = String(e?.message || e);
+        await db.syncAudienceFromTracker(chatId);
+        [counts, daily_adds] = await Promise.all([
+          db.countAudienceForChat(chatId),
+          db.listAudienceDailyAdds(chatId, 120),
+        ]);
+      } catch {
+        /* keep first counts */
       }
+      let tracker_daily: { day: string; added: number }[] = [];
+      let tracker_stats: { total: number; present: number; left: number } | null = null;
+      try {
+        [tracker_stats, tracker_daily] = await Promise.all([
+          trackerStore.countTrackerForChat(chatId),
+          trackerStore.listTrackerDailyAdds(chatId, 120),
+        ]);
+        daily_adds = mergeDailyAdds(daily_adds, tracker_daily);
+      } catch {
+        tracker_stats = null;
+      }
+      const live = await liveMemberCount(chatId);
+      const telegram_count = live.count;
+      const telegram_error = live.error;
       res.json({
         ok: true,
         chat_id: chatId,
@@ -465,10 +538,14 @@ export function createApp() {
         stats: {
           telegram_count,
           telegram_error,
+          telegram_count_source: live.source,
+          protection_bot_in_channel: live.source === "protection",
           stored_present: counts.active,
           stored_left: counts.left,
           stored_total: counts.total,
           bot_started: counts.bot_started,
+          tracker_stored: tracker_stats?.total ?? 0,
+          tracker_present: tracker_stats?.present ?? 0,
           coverage_pct:
             telegram_count && telegram_count > 0
               ? Math.min(100, Math.round((counts.active / telegram_count) * 100))
@@ -1039,6 +1116,9 @@ export async function startServer(port: number) {
   await db.initDb();
   await startTelegram();
   await startTracker();
+  db.syncAudienceFromTracker()
+    .then((r) => console.log(`Audience sync from tracker: scanned=${r.scanned} inserted=${r.inserted} updated=${r.updated}`))
+    .catch((err) => console.warn("Audience sync from tracker failed", err?.message || err));
   const app = createApp();
   const server = app.listen(port, "127.0.0.1", () => {
     console.log(`Ind Protection API on http://127.0.0.1:${port}`);

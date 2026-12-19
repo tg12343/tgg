@@ -51,7 +51,7 @@ export default async function TrackerChannelPage({
   const ch = data?.channel || {};
   const stats = data?.stats || {};
   const daily = data?.daily_adds || [];
-  const members = data?.members || [];
+  const members = Array.isArray(data?.members) ? data.members : null;
   const title = ch.title || (ch.username ? `@${ch.username}` : `Channel ${chatId}`);
   const listed = daily.reduce((sum: number, d: { added?: number }) => sum + (d.added || 0), 0);
 
@@ -144,10 +144,16 @@ export default async function TrackerChannelPage({
             <div className="border-b border-line px-4 py-3.5 sm:px-5">
               <h2 className="font-display text-base font-semibold sm:text-lg">Recent people</h2>
               <p className="mt-0.5 text-[13px] text-ink-faint">
-                Latest {members.length} stored rows · user id, name, username, status, join/leave time
+                {members
+                  ? `Latest ${members.length} stored rows · user id, name, username, status, join/leave time`
+                  : "People list appears after the API on the VPS is updated."}
               </p>
             </div>
-            {members.length === 0 ? (
+            {members == null ? (
+              <p className="px-4 py-8 text-sm text-ink-faint sm:px-5">
+                Stored count above is live. Restart the VPS API to load names and user IDs here.
+              </p>
+            ) : members.length === 0 ? (
               <p className="px-4 py-8 text-sm text-ink-faint sm:px-5">No people stored yet.</p>
             ) : (
               <div className="overflow-x-auto">
@@ -162,7 +168,7 @@ export default async function TrackerChannelPage({
                     </tr>
                   </thead>
                   <tbody>
-                    {members.map((m: any, i: number) => (
+                    {(members || []).map((m: any, i: number) => (
                       <tr
                         key={`${m.user_id}-${i}`}
                         className={`border-b border-line/60 ${i % 2 === 1 ? "bg-bg/40" : ""}`}

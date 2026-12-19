@@ -151,6 +151,22 @@ export async function countTrackerForChat(chatId: number) {
   return { total, present, left };
 }
 
+export async function listTrackerMembers(chatId: number, limit = 80) {
+  const id = Number(chatId);
+  if (!Number.isFinite(id)) return [];
+  const { data, error } = await getClient()
+    .from("tracker_members")
+    .select(
+      "chat_id,user_id,username,first_name,last_name,language_code,is_premium,status,is_present,first_seen_at,joined_at,left_at,last_seen_at"
+    )
+    .eq("chat_id", id)
+    .eq("is_bot", false)
+    .order("last_seen_at", { ascending: false, nullsFirst: false })
+    .limit(Math.min(200, Math.max(1, limit)));
+  if (error) throw error;
+  return data || [];
+}
+
 export async function listTrackerChannels() {
   const { data, error } = await getClient()
     .from("tracker_channels")

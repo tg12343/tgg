@@ -51,7 +51,7 @@ export default async function TrackerPage() {
                 hint: poller.running ? "polling" : poller.last_error || "not running",
               },
               { label: "Active channels", value: ledger.channels_active ?? 0 },
-              { label: "People stored", value: ledger.people ?? 0, hint: `${ledger.present ?? 0} present` },
+              { label: "People stored", value: ledger.people ?? 0, hint: `${ledger.present ?? 0} present · joins after bot was added` },
               { label: "Joins seen", value: poller.joins ?? 0 },
             ].map((s) => (
               <div key={s.label} className="rounded-2xl border border-line bg-white px-4 py-3.5">
@@ -78,10 +78,11 @@ export default async function TrackerPage() {
               </p>
             ) : (
               <div>
-                <div className="hidden border-b border-line bg-bg/40 px-5 py-2.5 text-[11px] text-ink-faint sm:grid sm:grid-cols-[1.4fr_0.7fr_1fr_0.9fr_7.5rem] sm:gap-3">
+                <div className="hidden border-b border-line bg-bg/40 px-5 py-2.5 text-[11px] text-ink-faint sm:grid sm:grid-cols-[1.4fr_0.7fr_0.8fr_1fr_0.9fr_7.5rem] sm:gap-3">
                   <span>Channel</span>
-                  <span>Status</span>
+                  <span>On Telegram</span>
                   <span>Stored</span>
+                  <span>Today / yesterday</span>
                   <span>Last event</span>
                   <span />
                 </div>
@@ -91,7 +92,7 @@ export default async function TrackerPage() {
                       <Link
                         href={`/tracker/${c.chat_id}`}
                         prefetch
-                        className={`flex items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-accent-soft/40 sm:grid sm:grid-cols-[1.4fr_0.7fr_1fr_0.9fr_7.5rem] sm:gap-3 sm:px-5 ${
+                        className={`flex items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-accent-soft/40 sm:grid sm:grid-cols-[1.4fr_0.7fr_0.8fr_1fr_0.9fr_7.5rem] sm:gap-3 sm:px-5 ${
                           i % 2 === 1 ? "bg-bg/40" : ""
                         }`}
                       >
@@ -101,15 +102,24 @@ export default async function TrackerPage() {
                           </p>
                           <p className="truncate text-xs text-ink-faint">
                             {c.username ? `@${c.username}` : c.chat_id}
+                            {c.ledger_in_channel === false ? " · bot not in channel" : ""}
                           </p>
                         </div>
-                        <p className="hidden capitalize text-sm text-ink-soft sm:block">{c.status}</p>
+                        <p className="hidden tabular-nums text-sm text-ink sm:block">
+                          {c.telegram_count != null
+                            ? Number(c.telegram_count).toLocaleString("en-US")
+                            : "—"}
+                        </p>
                         <p className="hidden tabular-nums text-sm text-ink sm:block">
                           {Number(c.total || 0).toLocaleString("en-US")}
                           <span className="text-xs text-ink-faint">
                             {" "}
                             · {Number(c.present || 0).toLocaleString("en-US")} in
                           </span>
+                        </p>
+                        <p className="hidden tabular-nums text-sm text-ink-soft sm:block">
+                          {Number(c.today_added || 0).toLocaleString("en-US")} /{" "}
+                          {Number(c.yesterday_added || 0).toLocaleString("en-US")}
                         </p>
                         <p className="hidden text-sm text-ink-faint sm:block">
                           {formatShortDate(c.last_event_at)}

@@ -566,11 +566,38 @@ export function createApp() {
         trackerStore.listTrackerChannels(),
         trackerStore.trackerLedgerStats(),
       ]);
+      const token = trackerBotToken();
+      const withLive = await Promise.all(
+        channels.map(async (ch: any) => {
+          let telegram_count: number | null = null;
+          let telegram_error: string | null = null;
+          let ledger_in_channel = false;
+          if (token) {
+            try {
+              telegram_count = await tg.getChatMemberCount(token, Number(ch.chat_id));
+              ledger_in_channel = true;
+            } catch (e: any) {
+              telegram_error = String(e?.message || e);
+            }
+          }
+          const daily = await trackerStore.listTrackerDailyAdds(Number(ch.chat_id), 7);
+          const today = new Date().toISOString().slice(0, 10);
+          const yest = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+          return {
+            ...ch,
+            telegram_count,
+            telegram_error,
+            ledger_in_channel,
+            today_added: daily.find((d) => d.day === today)?.added || 0,
+            yesterday_added: daily.find((d) => d.day === yest)?.added || 0,
+          };
+        })
+      );
       res.json({
         ok: true,
         poller: trackerStatus,
         ledger,
-        channels,
+        channels: withLive,
       });
     } catch (err: any) {
       res.status(503).json({
@@ -586,21 +613,42 @@ export function createApp() {
         res.status(400).json({ detail: "Invalid chat id" });
         return;
       }
-      const [channel, counts, daily_adds] = await Promise.all([
+      const [channel, counts, daily_adds, members] = await Promise.all([
         trackerStore.getTrackerChannel(chatId),
         trackerStore.countTrackerForChat(chatId),
         trackerStore.listTrackerDailyAdds(chatId, 120),
+        trackerStore.listTrackerMembers(chatId, 80),
       ]);
+      let telegram_count: number | null = null;
+      let telegram_error: string | null = null;
+      let ledger_in_channel = false;
+      const token = trackerBotToken();
+      if (token) {
+        try {
+          telegram_count = await tg.getChatMemberCount(token, chatId);
+          ledger_in_channel = true;
+        } catch (e: any) {
+          telegram_error = String(e?.message || e);
+        }
+      }
       res.json({
         ok: true,
         chat_id: chatId,
         channel,
         stats: {
+          telegram_count,
+          telegram_error,
+          ledger_in_channel,
           stored_present: counts.present,
           stored_left: counts.left,
           stored_total: counts.total,
+          coverage_pct:
+            telegram_count && telegram_count > 0
+              ? Math.min(100, Math.round((counts.present / telegram_count) * 1000) / 10)
+              : 0,
         },
         daily_adds,
+        members,
       });
     } catch (err: any) {
       res.status(503).json({
